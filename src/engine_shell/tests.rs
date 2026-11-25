@@ -956,9 +956,9 @@ use crate::engine::GENE_SET_RESOLUTION_SCHEMA;
 use crate::engine::{
     AdapterCaptureProtectionMode, AdapterCaptureStyle, AdapterRestrictionCapturePlan, Arrangement,
     ArrangementMode, AttractPwmMappingPolicy, AttractSplicingEvidenceSettings,
-    CdnaAssayTranscriptMapCoordinateMode, CdnaAssayTranscriptOrder,
-    ConstructCandidate, ConstructObjective, ConstructReasoningGraph, ConstructRole, Container,
-    ContainerKind, CutRunAlignConfig, CutRunCoverageKind, CutRunInputFormat, CutRunReadLayout,
+    CdnaAssayTranscriptMapCoordinateMode, CdnaAssayTranscriptOrder, ConstructCandidate,
+    ConstructObjective, ConstructReasoningGraph, ConstructRole, Container, ContainerKind,
+    CutRunAlignConfig, CutRunCoverageKind, CutRunInputFormat, CutRunReadLayout,
     CutRunSeedFilterConfig, DesignDecisionNode, DesignEvidence, DesignFact, DisplayTarget,
     EditableStatus, ExonSkipReturnKind, GeneIsoformAssayStudyWorkflowBatchRequestEntry,
     GeneSetCohortRelationship, GeneSetResolutionReviewStatus, InlineSequenceTopology,
@@ -1187,7 +1187,9 @@ fn genomic_region_homology_routes_parse_typed_read_only_operations() {
 
 #[test]
 fn termination_shell_routes_share_engine_report_and_reviewed_materialization() {
-    use gentle_protocol::transcription_termination::{TerminationMaterializeRequest, TerminationScreenRequest};
+    use gentle_protocol::transcription_termination::{
+        TerminationMaterializeRequest, TerminationScreenRequest,
+    };
     let mut engine = GentleEngine::new();
     // Synthetic, hand-crafted inverted repeat plus T tract. Recreated solely in
     // this test for shell/engine parity; no claim of biological validation.
@@ -1196,26 +1198,41 @@ fn termination_shell_routes_share_engine_report_and_reviewed_materialization() {
         DNAsequence::from_sequence("CCCCGCGCGCAAAAGCGCGCTTTTTTTTCCCC").unwrap(),
     );
     let request = TerminationScreenRequest {
-        seq_id: "termination_toy".into(), host: "e_coli".into(),
-        polymerase: "bacterial_rnap".into(), bacterial_intrinsic: true,
-        include_annotations: false, ..Default::default()
+        seq_id: "termination_toy".into(),
+        host: "e_coli".into(),
+        polymerase: "bacterial_rnap".into(),
+        bacterial_intrinsic: true,
+        include_annotations: false,
+        ..Default::default()
     };
     let expected = engine.screen_transcription_termination(&request).unwrap();
     assert!(!expected.rows.is_empty(), "synthetic heuristic positive");
     let command = parse_shell_line(&format!(
-        "terminators screen '{}'", serde_json::to_string(&request).unwrap()
-    )).unwrap();
+        "terminators screen '{}'",
+        serde_json::to_string(&request).unwrap()
+    ))
+    .unwrap();
     let output = execute_shell_command(&mut engine, &command).unwrap();
     assert!(!output.state_changed);
-    assert_eq!(output.output["result"]["transcription_termination_screen"], serde_json::to_value(&expected).unwrap());
+    assert_eq!(
+        output.output["result"]["transcription_termination_screen"],
+        serde_json::to_value(&expected).unwrap()
+    );
     let materialize = TerminationMaterializeRequest {
-        screen: request, expected_report_sha256: expected.content_sha256,
+        screen: request,
+        expected_report_sha256: expected.content_sha256,
         row_ids: vec![expected.rows[0].row_id.clone()],
     };
     let command = parse_shell_line(&format!(
-        "terminators materialize '{}'", serde_json::to_string(&materialize).unwrap()
-    )).unwrap();
-    assert!(execute_shell_command(&mut engine, &command).unwrap().state_changed);
+        "terminators materialize '{}'",
+        serde_json::to_string(&materialize).unwrap()
+    ))
+    .unwrap();
+    assert!(
+        execute_shell_command(&mut engine, &command)
+            .unwrap()
+            .state_changed
+    );
     assert!(parse_shell_line("terminators screen '{}' --unknown x").is_err());
     assert!(parse_shell_line("terminators screen '{\"unknown\":true}'").is_err());
     assert!(parse_shell_line("terminators materialize '{}'").is_err());
@@ -1232,11 +1249,19 @@ fn termination_json_file_route_preserves_quoted_paths_and_strict_fields() {
     let raw = json!({"seq_id":"toy", "host":"human", "polymerase":"pol_ii",
         "catalog":{"path":r"C:\Catalog folder\owner's elements.json", "expected_sha256":"sha256:parser-only"}});
     std::fs::write(&request_path, raw.to_string()).unwrap();
-    let line = format!("terminators screen {} --output {}",
+    let line = format!(
+        "terminators screen {} --output {}",
         quote_shell_arg(&format!("@{}", request_path.display())),
-        quote_shell_arg("owner's output.json"));
-    let ShellCommand::Op { payload } = parse_shell_line(&line).unwrap() else { panic!("shared op expected") };
-    let Operation::ScreenTranscriptionTermination { request, path } = serde_json::from_str(&payload).unwrap() else { panic!("screen expected") };
+        quote_shell_arg("owner's output.json")
+    );
+    let ShellCommand::Op { payload } = parse_shell_line(&line).unwrap() else {
+        panic!("shared op expected")
+    };
+    let Operation::ScreenTranscriptionTermination { request, path } =
+        serde_json::from_str(&payload).unwrap()
+    else {
+        panic!("screen expected")
+    };
     let expected: TerminationScreenRequest = serde_json::from_value(raw).unwrap();
     assert_eq!(request, expected);
     assert_eq!(path.as_deref(), Some("owner's output.json"));
@@ -1246,14 +1271,24 @@ fn termination_json_file_route_preserves_quoted_paths_and_strict_fields() {
 fn termination_discovery_registers_both_routes_and_preserves_runtime_catalog_requirements() {
     let descriptors = annotated_introspection_capability_descriptors();
     for (id, mutating) in [
-        ("terminators screen", false), ("ScreenTranscriptionTermination", false),
-        ("terminators materialize", true), ("MaterializeTranscriptionTerminationFeatures", true),
+        ("terminators screen", false),
+        ("ScreenTranscriptionTermination", false),
+        ("terminators materialize", true),
+        ("MaterializeTranscriptionTerminationFeatures", true),
     ] {
         let descriptor = descriptors.iter().find(|d| d["id"] == id).unwrap();
-        assert_eq!(descriptor["mutating"], if mutating { "true" } else { "false" });
+        assert_eq!(
+            descriptor["mutating"],
+            if mutating { "true" } else { "false" }
+        );
         assert_eq!(descriptor["requires_confirmation"], mutating);
         assert_eq!(descriptor["annotation_status"], "fact_annotated");
-        assert!(descriptor["catalog_requirement"].as_str().unwrap().contains("catalog_unavailable"));
+        assert!(
+            descriptor["catalog_requirement"]
+                .as_str()
+                .unwrap()
+                .contains("catalog_unavailable")
+        );
         assert_eq!(capability_precondition_atoms(id), Some(vec![]));
     }
 }
@@ -2364,14 +2399,19 @@ fn smoke_command_line_for_glossary_command(
         return format!("{path} {}", quote_shell_arg(&request.to_string()));
     }
     let observed_descriptor = match command.path.as_str() {
-        "rna-reads allele-hash-screen --interpret-cdna" => Some(cdna_interpretation_descriptor(&command.path)),
+        "rna-reads allele-hash-screen --interpret-cdna" => {
+            Some(cdna_interpretation_descriptor(&command.path))
+        }
         "rna-reads coding-models-derive" => Some(coding_models_descriptor(&command.path)),
-        "rna-reads allele-hash-screen --compare-cdna" => Some(cdna_allele_comparison_descriptor(&command.path)),
+        "rna-reads allele-hash-screen --compare-cdna" => {
+            Some(cdna_allele_comparison_descriptor(&command.path))
+        }
         "primers assess-rt-candidates" => Some(rt_primer_assessment_descriptor(&command.path)),
         "primers compare-rt-candidates" => Some(rt_primer_comparison_descriptor(&command.path)),
         "primers redesign-rt" => Some(rt_primer_redesign_descriptor(&command.path)),
         "rna-reads primer-junctions" => Some(primer_junction_descriptor(&command.path)),
-        "rna-reads transcript-structures-from-sam" | "rna-reads transcript-structures-from-sam-cancel" => {
+        "rna-reads transcript-structures-from-sam"
+        | "rna-reads transcript-structures-from-sam-cancel" => {
             Some(observed_sam_descriptor(&command.path))
         }
         "rna-reads splice-junctions-assess" | "rna-reads splice-junctions-cancel" => {
@@ -3163,22 +3203,34 @@ fn observed_sam_shared_routes_roundtrip_no_checkpoint_and_saved_inspection() {
     let (root, request) = GentleEngine::observed_sam_test_fixture();
     let request_path = root.path().join("request's SAM.json");
     fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let command = parse_shell_line(&format!("rna-reads transcript-structures-from-sam {}",
-        quote_shell_arg(&format!("@{}", request_path.display())))).unwrap();
-    assert!(command.is_state_mutating(), "artifact writes require confirmation");
+    let command = parse_shell_line(&format!(
+        "rna-reads transcript-structures-from-sam {}",
+        quote_shell_arg(&format!("@{}", request_path.display()))
+    ))
+    .unwrap();
+    assert!(
+        command.is_state_mutating(),
+        "artifact writes require confirmation"
+    );
     let mut engine = GentleEngine::new();
     let before = serde_json::to_value(engine.state()).unwrap();
     let history = engine.history_summary();
     let result = execute_shell_command(&mut engine, &command).unwrap();
     assert!(!result.state_changed);
-    let report: ObservedSamReport = serde_json::from_value(result.output["result"]["observed_sam_structures"].clone()).unwrap();
+    let report: ObservedSamReport =
+        serde_json::from_value(result.output["result"]["observed_sam_structures"].clone()).unwrap();
     let binding = GentleEngine::observed_sam_result_binding(&request, &report).unwrap();
     let mut duplicate = serde_json::to_string(&binding).unwrap();
     duplicate.pop();
     duplicate.push_str(",\"outcome\":\"completed\"}");
-    assert!(parse_shell_line(&format!(
-        "rna-reads transcript-structures-from-sam-show report --binding {}",
-        quote_shell_arg(&duplicate))).unwrap_err().contains("duplicate field"));
+    assert!(
+        parse_shell_line(&format!(
+            "rna-reads transcript-structures-from-sam-show report --binding {}",
+            quote_shell_arg(&duplicate)
+        ))
+        .unwrap_err()
+        .contains("duplicate field")
+    );
     assert_eq!(engine.undo_available(), history.undo_count);
     assert_eq!(engine.redo_available(), history.redo_count);
     assert_eq!(serde_json::to_value(engine.state()).unwrap(), before);
@@ -3191,11 +3243,22 @@ fn observed_sam_shared_routes_roundtrip_no_checkpoint_and_saved_inspection() {
         quote_shell_arg(&binding.report_path), quote_shell_arg(&serde_json::to_string(&binding).unwrap()))).unwrap();
     assert!(!inspect.is_state_mutating());
     let result = execute_shell_command(&mut engine, &inspect).unwrap();
-    assert_eq!(result.output["result"]["observed_sam_inspection"]["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        result.output["result"]["observed_sam_inspection"]["rows"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     assert_eq!(engine.journal_len(), journal);
     assert_eq!(serde_json::to_value(engine.state()).unwrap(), before);
     for suffix in ["--rows 1001", "--rows 1 --rows 2", "--unknown value"] {
-        assert!(parse_shell_line(&format!("rna-reads transcript-structures-from-sam-show report {suffix}")).is_err());
+        assert!(
+            parse_shell_line(&format!(
+                "rna-reads transcript-structures-from-sam-show report {suffix}"
+            ))
+            .is_err()
+        );
     }
 }
 
@@ -3632,12 +3695,19 @@ fn glossary_cli_usage_flags_parse_one_by_one() {
 #[test]
 fn cli_docs_mention_all_cli_glossary_paths() {
     let glossary = glossary_fixture();
-    let catalog: serde_json::Value = serde_json::from_str(include_str!("../../docs/manuals.json"))
-        .expect("manual catalog");
-    let cli_book = catalog["books"].as_array().expect("books").iter()
-        .find(|book| book["id"] == "cli").expect("CLI book");
+    let catalog: serde_json::Value =
+        serde_json::from_str(include_str!("../../docs/manuals.json")).expect("manual catalog");
+    let cli_book = catalog["books"]
+        .as_array()
+        .expect("books")
+        .iter()
+        .find(|book| book["id"] == "cli")
+        .expect("CLI book");
     let topics = cli_book["topics"].as_array().expect("CLI topics");
-    assert!(!topics.is_empty(), "CLI coverage must include the canonical chapters");
+    assert!(
+        !topics.is_empty(),
+        "CLI coverage must include the canonical chapters"
+    );
     let mut cli_docs = include_str!("../../docs/cli.md").to_string();
     for topic in topics {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -9872,7 +9942,7 @@ fn parse_primers_oligo_order_commands() {
     ));
 
     let quote = parse_shell_line(
-        "primers oligo-order quote order_1 --provider metabion --service-kind dna_oligo_single_tube --output-dir /tmp/order_bundle",
+        "primers oligo-order quote order_1 --provider metabion --service-kind dna_oligo_single_tube --output-dir /tmp/order_bundle --template-xlsx /tmp/template.xlsx --delivery-form 'diss. 100 µM'",
     )
     .expect("parse oligo-order quote");
     assert!(matches!(
@@ -9882,10 +9952,14 @@ fn parse_primers_oligo_order_commands() {
             provider,
             service_kind,
             output_dir,
+            template_xlsx,
+            delivery_form,
         } if form_id == "order_1"
             && provider.as_deref() == Some("metabion")
             && service_kind.as_deref() == Some("dna_oligo_single_tube")
             && output_dir.as_deref() == Some("/tmp/order_bundle")
+            && template_xlsx.as_deref() == Some("/tmp/template.xlsx")
+            && delivery_form.as_deref() == Some("diss. 100 µM")
     ));
 
     let review = parse_shell_line(
@@ -9904,6 +9978,23 @@ fn parse_primers_oligo_order_commands() {
             && duplicate_action.as_deref() == Some("keep-separate")
             && note.as_deref() == Some("checked")
     ));
+}
+
+#[test]
+fn explicit_vendor_template_export_suppresses_only_missing_template_advisories() {
+    let mut report = gentle_protocol::ExternalServiceQuoteReport {
+        warnings: vec![
+            "DNA Oligo template is referenced but is not available as a local template fixture"
+                .to_string(),
+            "Configured local template '/stale/catalog/path.xlsx' is missing".to_string(),
+            "Human review remains required".to_string(),
+        ],
+        ..Default::default()
+    };
+
+    super::suppress_missing_catalog_template_warning_after_explicit_export(&mut report);
+
+    assert_eq!(report.warnings, vec!["Human review remains required"]);
 }
 
 #[test]
@@ -21549,6 +21640,8 @@ fn execute_primers_oligo_order_generic_create_groups_review_export_and_persists(
             provider: None,
             service_kind: None,
             output_dir: None,
+            template_xlsx: None,
+            delivery_form: None,
         },
     )
     .expect_err("unreviewed duplicate order should block quote handoff");
@@ -21619,6 +21712,8 @@ fn execute_primers_oligo_order_generic_create_groups_review_export_and_persists(
             provider: Some("metabion".to_string()),
             service_kind: Some("dna_oligo_single_tube".to_string()),
             output_dir: Some(quote_dir.to_string_lossy().to_string()),
+            template_xlsx: None,
+            delivery_form: None,
         },
     )
     .expect("quote reviewed duplicate oligo order");
@@ -21903,6 +21998,8 @@ fn execute_primers_oligo_order_from_primer_report_preserves_pair_provenance() {
             provider: None,
             service_kind: None,
             output_dir: None,
+            template_xlsx: None,
+            delivery_form: None,
         },
     )
     .expect("quote primer-report oligo order using route recommendation");
@@ -52447,69 +52544,111 @@ fn rt_primer_assessment_discovery_and_read_only_admission_are_consistent() {
     }
 }
 
-
 #[test]
 fn cdna_comparison_typed_discovery_and_family_route_are_read_only() {
     let mut engine = GentleEngine::new();
-    let discovery = execute_shell_command(&mut engine, &parse_shell_line("introspect capabilities --kind operation").unwrap()).unwrap();
+    let discovery = execute_shell_command(
+        &mut engine,
+        &parse_shell_line("introspect capabilities --kind operation").unwrap(),
+    )
+    .unwrap();
     let descriptors = discovery.output["capabilities"].as_array().unwrap();
-    for id in ["CompareCdnaAlleles", "rna-reads allele-hash-screen --compare-cdna"] {
+    for id in [
+        "CompareCdnaAlleles",
+        "rna-reads allele-hash-screen --compare-cdna",
+    ] {
         let descriptor = descriptors.iter().find(|d| d["id"] == id).unwrap();
         assert_eq!(descriptor["mutating"], "false");
         assert_eq!(descriptor["requires_confirmation"], false);
         let request = descriptor["request_template"].clone();
-        let op: Operation = serde_json::from_value(descriptor["operation_template"].clone()).unwrap();
+        let op: Operation =
+            serde_json::from_value(descriptor["operation_template"].clone()).unwrap();
         assert!(matches!(op, Operation::CompareCdnaAlleles { .. }));
-        let command = parse_shell_line(&format!("rna-reads allele-hash-screen --compare-cdna {}", quote_shell_arg(&request.to_string()))).unwrap();
+        let command = parse_shell_line(&format!(
+            "rna-reads allele-hash-screen --compare-cdna {}",
+            quote_shell_arg(&request.to_string())
+        ))
+        .unwrap();
         assert!(matches!(command, ShellCommand::Op { .. }));
         assert!(!command.is_state_mutating());
         assert!(capability_precondition_atoms(id).is_some());
         assert!(parse_shell_line("rna-reads allele-hash-screen --compare-cdna").is_err());
-        assert!(parse_shell_line("rna-reads allele-hash-screen --compare-cdna '{}' extra").is_err());
+        assert!(
+            parse_shell_line("rna-reads allele-hash-screen --compare-cdna '{}' extra").is_err()
+        );
     }
 }
 
 #[test]
 fn coding_models_discovery_templates_and_parser_keep_observation_contract() {
-    for id in ["DeriveCodingTranscriptModels", "rna-reads coding-models-derive"] {
+    for id in [
+        "DeriveCodingTranscriptModels",
+        "rna-reads coding-models-derive",
+    ] {
         let descriptor = coding_models_descriptor(id);
         assert_eq!(descriptor["mutating"], "false");
         assert_eq!(descriptor["requires_confirmation"], false);
         assert_eq!(descriptor["annotation_status"], "fact_annotated");
-        let op: Operation = serde_json::from_value(descriptor["operation_template"].clone()).unwrap();
+        let op: Operation =
+            serde_json::from_value(descriptor["operation_template"].clone()).unwrap();
         assert!(matches!(op, Operation::DeriveCodingTranscriptModels { .. }));
         let request = descriptor["request_template"].clone();
-        let command = parse_shell_line(&format!("rna-reads coding-models-derive {}", quote_shell_arg(&request.to_string()))).unwrap();
+        let command = parse_shell_line(&format!(
+            "rna-reads coding-models-derive {}",
+            quote_shell_arg(&request.to_string())
+        ))
+        .unwrap();
         assert!(!command.is_state_mutating());
         assert!(capability_precondition_atoms(id).is_some());
         let mut invalid = request;
         invalid["guess_cds"] = json!(true);
-        assert!(serde_json::from_value::<crate::allele_hash_screen::CodingTranscriptModelsRequest>(invalid).is_err());
+        assert!(
+            serde_json::from_value::<crate::allele_hash_screen::CodingTranscriptModelsRequest>(
+                invalid
+            )
+            .is_err()
+        );
     }
 }
 
 #[test]
 fn cdna_interpretation_discovery_parser_and_formats_keep_typed_observation_contract() {
-    for id in ["InterpretCdnaAlleles", "rna-reads allele-hash-screen --interpret-cdna"] {
+    for id in [
+        "InterpretCdnaAlleles",
+        "rna-reads allele-hash-screen --interpret-cdna",
+    ] {
         let descriptor = cdna_interpretation_descriptor(id);
         assert_eq!(descriptor["mutating"], "false");
         assert_eq!(descriptor["annotation_status"], "fact_annotated");
         assert_eq!(descriptor["requires_confirmation"], false);
         assert!(capability_precondition_atoms(id).is_some());
-        let operation: Operation = serde_json::from_value(descriptor["operation_template"].clone()).unwrap();
+        let operation: Operation =
+            serde_json::from_value(descriptor["operation_template"].clone()).unwrap();
         assert!(matches!(operation, Operation::InterpretCdnaAlleles { .. }));
         let request = descriptor["request_template"].clone();
         for format in ["json", "tsv", "summary"] {
-            let line = format!("rna-reads allele-hash-screen --interpret-cdna {} --format {format}", quote_shell_arg(&request.to_string()));
+            let line = format!(
+                "rna-reads allele-hash-screen --interpret-cdna {} --format {format}",
+                quote_shell_arg(&request.to_string())
+            );
             let command = parse_shell_line(&line).unwrap();
             assert!(!command.is_state_mutating());
-            let ShellCommand::Op { payload } = command else { panic!("wrong interpretation route"); };
-            let Operation::InterpretCdnaAlleles { request } = serde_json::from_str(&payload).unwrap() else { panic!("wrong interpretation operation"); };
+            let ShellCommand::Op { payload } = command else {
+                panic!("wrong interpretation route");
+            };
+            let Operation::InterpretCdnaAlleles { request } =
+                serde_json::from_str(&payload).unwrap()
+            else {
+                panic!("wrong interpretation operation");
+            };
             assert_eq!(serde_json::to_value(request.format).unwrap(), format);
         }
         let mut invalid = request;
         invalid["infer_genotype"] = json!(true);
-        assert!(serde_json::from_value::<crate::allele_hash_screen::interpretation::Request>(invalid).is_err());
+        assert!(
+            serde_json::from_value::<crate::allele_hash_screen::interpretation::Request>(invalid)
+                .is_err()
+        );
     }
     for line in [
         "rna-reads allele-hash-screen --interpret-cdna",

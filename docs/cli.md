@@ -152,6 +152,7 @@ or return to the [first-session guide](#start-here). Use
 | --- | --- |
 | Load FASTA and keep source/derived sequences separate | [02.01: load, branch and reverse-complement](tutorial/generated/chapters/02-01_load_branch_reverse_complement_pgex_fasta.md) |
 | Generate and review PCR primer pairs | `primers design`; [04.02: worked offline primer-pair review](tutorial/generated/chapters/04-02_pcr_selection_batch_primer_pairs_offline.md) |
+| Prepare a reviewed Metabion oligo workbook without submitting it | `primers oligo-order quote FORM_ID --provider metabion --service-kind dna_oligo_single_tube --output-dir DIR --template-xlsx FILE.xlsx --delivery-form TEXT` |
 | Assess primer specificity against prepared references | [04.09: reference-bound specificity](tutorial/04-09_reference_bound_primer_specificity.md); [command details](#standalone-reference-bound-primer-specificity) |
 | Inspect regulatory evidence in a genomic locus | [08.16: TSS evidence and its CLI companion](tutorial/08-16_tss_regulatory_view_gui.md) |
 | Screen exact candidate DNA against named, hash-bound negative-design policies | `negative-design preview REQUEST_JSON_OR_@FILE` (no generation; no function-free claim) |
@@ -267,6 +268,23 @@ Choose a topic below for complete commands, examples and limitations.
 ## Earlier Section Links
 
 These entry points retain older bookmarks. Follow the link to the full topic.
+
+## Metabion Oligo Workbook Handoff
+
+After creating and reviewing an oligo-order form, GENtle can fill a local copy
+of a caller-supplied official Metabion single-DNA-oligo workbook:
+
+```sh
+gentle_cli --state project.gentle.json shell \
+  'primers oligo-order quote FORM_ID --provider metabion \
+  --service-kind dna_oligo_single_tube --output-dir order-bundle \
+  --template-xlsx TemplateSingleDNAOligoOrder.xlsx \
+  --delivery-form "diss. 100 µM"'
+```
+
+The workbook layout and selected options are validated before writing. GENtle
+creates a separate XLSX plus a hash-bound manifest in `order-bundle`; it does
+not download a template, contact Metabion, open a cart, or submit an order.
 
 ## Standalone Reference-Bound Primer Specificity
 

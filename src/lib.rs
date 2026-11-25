@@ -102,6 +102,8 @@ pub mod gene_set_publication;
 pub mod genomes;
 /// Optional read-only access to precomputed whole-genome motif scan packages.
 pub mod genomic_motif_evidence;
+/// Template-preserving metabion Excel order-form projection for reviewed oligos.
+pub mod metabion_order_xlsx;
 /// Gibson assembly planning contracts and deterministic preview derivation.
 pub mod gibson_planning;
 /// Optional GUI profiling hooks for evidence-based latency investigations.

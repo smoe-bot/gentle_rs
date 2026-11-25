@@ -187,8 +187,9 @@ use gentle_protocol::{
     CapabilityDescriptor, CrypticSplicingEvidenceOverlayRequest,
     CrypticSplicingProteinProjectionRequest, CrypticSplicingScreenRequest,
     EXTERNAL_SERVICE_DELIVERY_ROUTE_REQUEST_SCHEMA, EXTERNAL_SERVICE_REQUEST_SCHEMA,
-    ExternalServiceDeliveryRouteReport, ExternalServiceDeliveryRouteRequest,
-    ExternalServiceRequest, GENE_SET_CO_REGULATED_CACHE_SCHEMA, GENE_SET_DIRECT_LIST_CACHE_SCHEMA,
+    ExternalServiceArtifactRef, ExternalServiceDeliveryRouteReport,
+    ExternalServiceDeliveryRouteRequest, ExternalServiceInlinePayload, ExternalServiceRequest,
+    GENE_SET_CO_REGULATED_CACHE_SCHEMA, GENE_SET_DIRECT_LIST_CACHE_SCHEMA,
     GENE_SET_ONTOLOGY_ASSIGNMENT_CACHE_SCHEMA, SharedAssetActivityStatus, capability_registry,
 };
 #[cfg(all(target_os = "macos", feature = "screenshot-capture"))]
@@ -3184,6 +3185,8 @@ pub enum ShellCommand {
         provider: Option<String>,
         service_kind: Option<String>,
         output_dir: Option<String>,
+        template_xlsx: Option<String>,
+        delivery_form: Option<String>,
     },
     PrimersOligoOrderReviewDedup {
         form_id: String,
@@ -13025,9 +13028,11 @@ impl ShellCommand {
                 provider,
                 service_kind,
                 output_dir,
+                template_xlsx,
+                delivery_form,
             } => format!(
-                "prepare oligo order quote handoff for '{}' (provider={:?}, service_kind={:?}, output_dir={:?})",
-                form_id, provider, service_kind, output_dir
+                "prepare oligo order quote handoff for '{}' (provider={:?}, service_kind={:?}, output_dir={:?}, template_xlsx={:?}, delivery_form={:?})",
+                form_id, provider, service_kind, output_dir, template_xlsx, delivery_form
             ),
             Self::PrimersOligoOrderReviewDedup { form_id, .. } => {
                 format!(
@@ -19916,8 +19921,8 @@ fn rt_primer_comparison_descriptor(id: &str) -> Value {
 }
 
 fn cdna_interpretation_descriptor(id: &str) -> Value {
-    let file=json!({"path":"/REPLACE/report.json","bytes":0,"sha256":"REPLACE_RAW_SHA256"});
-    let template=json!({"schema":"gentle.cdna_allele_interpretation_request.v1",
+    let file = json!({"path":"/REPLACE/report.json","bytes":0,"sha256":"REPLACE_RAW_SHA256"});
+    let template = json!({"schema":"gentle.cdna_allele_interpretation_request.v1",
         "genes":[{"comparison_report":file,"coding_models":file}],"policy":{},"linkage":"none","known_variants":null,"budgets":{},"format":"json"});
     json!({"id":id,"kind":"operation","mutating":"false","requires_confirmation":false,
         "args":[{"name":"REQUEST_JSON","required":true,"detail":"Hash-bound comparison and C1 models; optional same-unit linkage/frozen variant labels"}],
@@ -20252,18 +20257,34 @@ fn observed_sam_descriptor(id: &str) -> Value {
         "budgets":{"max_input_bytes":0,"max_annotation_bytes":0,"max_output_bytes":0,"max_output_row_bytes":0,"max_units":0,"max_retained_bytes":0,"max_projection_work":0},
         "output_dir":"REPLACE_FRESH_OUTPUT","cancel_path":null
     });
-    let name = if inspect { "InspectObservedTranscriptStructuresFromSam" }
-        else if cancel { "CancelObservedTranscriptStructuresFromSam" }
-        else { "SummarizeObservedTranscriptStructuresFromSam" };
+    let name = if inspect {
+        "InspectObservedTranscriptStructuresFromSam"
+    } else if cancel {
+        "CancelObservedTranscriptStructuresFromSam"
+    } else {
+        "SummarizeObservedTranscriptStructuresFromSam"
+    };
     descriptor["id"] = json!(id);
-    descriptor["request_template"] = if inspect { Value::Null } else { request.clone() };
+    descriptor["request_template"] = if inspect {
+        Value::Null
+    } else {
+        request.clone()
+    };
     descriptor["operation_template"] = if inspect {
         json!({(name):{"path":"REPLACE_REPORT","expected_result":null,"table":"query_structures.tsv","rows":0,"verify_artifacts":false}})
-    } else { json!({(name):{"request":request}}) };
-    descriptor["description"] = json!("Interpret exact hash-bound SAM text and declared query units with source-bound annotation. Separate optimal-path membership, mapping certainty, flank qualification and declared coordinate authority. No BAM/aligner launch, original-read identity, RNA/protein/expression claim or project-content mutation.");
+    } else {
+        json!({(name):{"request":request}})
+    };
+    descriptor["description"] = json!(
+        "Interpret exact hash-bound SAM text and declared query units with source-bound annotation. Separate optimal-path membership, mapping certainty, flank qualification and declared coordinate authority. No BAM/aligner launch, original-read identity, RNA/protein/expression claim or project-content mutation."
+    );
     descriptor["args"] = json!([{"name":"REQUEST_OR_PATH","required":true,"detail":"transcript-structures-from-sam|transcript-structures-from-sam-cancel REQUEST_JSON_OR_@FILE; transcript-structures-from-sam-show REPORT [--table TABLE.tsv] [--rows 0..1000] [--binding JSON_OR_@FILE] [--verify-artifacts]"}]);
-    descriptor["template_contract"] = json!("Replace all file/selector/provenance bindings and choose all engineering budgets explicitly. Zero placeholders cannot execute. Strict SAM 1.6 by default; legacy10_to16 is explicit opt-in. Every alignment row must be assigned exactly once in the bound query-unit manifest. Missing masks never mean no masks. Prepared annotations require exact receipt selectors.");
-    descriptor["result_contract"] = json!("gentle.observed_sam_structures_result_binding.v1 retains completed/cancelled/control_error independently of project freshness. Missing counts are not zero. Annotation refusal/missing-gene stays explicit. Seven saved artifacts, bounded offline inspection. Writes and cancellation markers require approval; markers do not confirm termination.");
+    descriptor["template_contract"] = json!(
+        "Replace all file/selector/provenance bindings and choose all engineering budgets explicitly. Zero placeholders cannot execute. Strict SAM 1.6 by default; legacy10_to16 is explicit opt-in. Every alignment row must be assigned exactly once in the bound query-unit manifest. Missing masks never mean no masks. Prepared annotations require exact receipt selectors."
+    );
+    descriptor["result_contract"] = json!(
+        "gentle.observed_sam_structures_result_binding.v1 retains completed/cancelled/control_error independently of project freshness. Missing counts are not zero. Annotation refusal/missing-gene stays explicit. Seven saved artifacts, bounded offline inspection. Writes and cancellation markers require approval; markers do not confirm termination."
+    );
     descriptor["registry"] = json!(registry_metadata_for_introspection(id));
     descriptor
 }
@@ -35037,6 +35058,15 @@ fn oligo_order_review_blocks_quote(form: &crate::engine::OligoOrderForm) -> bool
     form.duplicate_review.status == "review_required"
 }
 
+fn suppress_missing_catalog_template_warning_after_explicit_export(
+    report: &mut gentle_protocol::ExternalServiceQuoteReport,
+) {
+    report.warnings.retain(|warning| {
+        !warning.contains("not available as a local template fixture")
+            && !warning.contains("Configured local template '")
+    });
+}
+
 fn selected_oligo_order_service_request(
     form: &crate::engine::OligoOrderForm,
     provider: Option<&str>,
@@ -45448,7 +45478,9 @@ fn parse_terminators_command(tokens: &[String]) -> Result<ShellCommand, String> 
     let usage = "terminators screen REQUEST_JSON_OR_@FILE [--output REPORT.json] | terminators materialize REQUEST_JSON_OR_@FILE";
     let subcommand = tokens.get(1).ok_or_else(|| usage.to_string())?;
     if !matches!(subcommand.as_str(), "screen" | "materialize") {
-        return Err(format!("Unknown terminators subcommand '{subcommand}'; {usage}"));
+        return Err(format!(
+            "Unknown terminators subcommand '{subcommand}'; {usage}"
+        ));
     }
     if tokens.len() != 3
         && !(subcommand == "screen" && tokens.len() == 5 && tokens[3] == "--output")
@@ -45462,7 +45494,10 @@ fn parse_terminators_command(tokens: &[String]) -> Result<ShellCommand, String> 
         }
     } else {
         Operation::MaterializeTranscriptionTerminationFeatures {
-            request: parse_required_json_payload(&tokens[2], "termination materialization request")?,
+            request: parse_required_json_payload(
+                &tokens[2],
+                "termination materialization request",
+            )?,
         }
     };
     Ok(ShellCommand::Op {
@@ -48671,12 +48706,16 @@ pub fn parse_shell_tokens(tokens: &[String]) -> Result<ShellCommand, String> {
                 }
                 "equipment-validate" => {
                     if tokens.len() != 3 || tokens[2].trim().is_empty() {
-                        return Err("racks equipment-validate requires exactly one non-empty INPUT.json".into());
+                        return Err(
+                            "racks equipment-validate requires exactly one non-empty INPUT.json"
+                                .into(),
+                        );
                     }
                     Ok(ShellCommand::Op {
                         payload: serde_json::to_string(&Operation::ValidateRackEquipmentJson {
                             path: tokens[2].clone(),
-                        }).map_err(|error| error.to_string())?,
+                        })
+                        .map_err(|error| error.to_string())?,
                     })
                 }
                 "equipment-json" => {
@@ -48684,19 +48723,29 @@ pub fn parse_shell_tokens(tokens: &[String]) -> Result<ShellCommand, String> {
                         return Err("racks equipment-json requires RACK_ID OUTPUT.json [--template TEMPLATE]".into());
                     }
                     if tokens[2].trim().is_empty() || tokens[3].trim().is_empty() {
-                        return Err("racks equipment-json requires non-empty RACK_ID and OUTPUT.json".into());
+                        return Err(
+                            "racks equipment-json requires non-empty RACK_ID and OUTPUT.json"
+                                .into(),
+                        );
                     }
                     let template = if tokens.len() == 6 {
                         if tokens[4] != "--template" {
-                            return Err("racks equipment-json accepts only --template TEMPLATE".into());
+                            return Err(
+                                "racks equipment-json accepts only --template TEMPLATE".into()
+                            );
                         }
                         parse_rack_physical_template_kind(&tokens[5])?
                     } else {
                         RackPhysicalTemplateKind::default()
                     };
-                    Ok(ShellCommand::Op { payload: serde_json::to_string(&Operation::ExportRackEquipmentJson {
-                        rack_id: tokens[2].clone(), path: tokens[3].clone(), template,
-                    }).map_err(|err| err.to_string())? })
+                    Ok(ShellCommand::Op {
+                        payload: serde_json::to_string(&Operation::ExportRackEquipmentJson {
+                            rack_id: tokens[2].clone(),
+                            path: tokens[3].clone(),
+                            template,
+                        })
+                        .map_err(|err| err.to_string())?,
+                    })
                 }
                 "simulation-json" => {
                     if tokens.len() < 4 {
@@ -63613,6 +63662,8 @@ fn execute_primers_command(
             provider,
             service_kind,
             output_dir,
+            template_xlsx,
+            delivery_form,
         } => {
             let form = engine
                 .get_oligo_order_form(form_id)
@@ -63623,14 +63674,72 @@ fn execute_primers_command(
                     form.form_id, form.form_id
                 ));
             }
-            let request = selected_oligo_order_service_request(
+            let mut request = selected_oligo_order_service_request(
                 &form,
                 provider.as_deref(),
                 service_kind.as_deref(),
             )?;
+            if let Some(delivery_form) = delivery_form
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                request.delivery_options = Some(json!({"delivery_form": delivery_form}));
+            }
             let request_json = serde_json::to_string(&request)
                 .map_err(|e| format!("Could not serialize oligo order quote request: {e}"))?;
             let mut report = service_readiness::external_service_project_quote(&request_json)?;
+            if let Some(template_xlsx) = template_xlsx.as_deref() {
+                let output_dir = output_dir.as_deref().ok_or_else(|| {
+                    "primers oligo-order quote --template-xlsx requires --output-dir DIR"
+                        .to_string()
+                })?;
+                if report.provider != "metabion" || report.service_kind != "dna_oligo_single_tube" {
+                    return Err(format!(
+                        "XLSX template projection is currently implemented only for metabion dna_oligo_single_tube, not {} {}",
+                        report.provider, report.service_kind
+                    ));
+                }
+                let delivery_form = delivery_form.as_deref().ok_or_else(|| {
+                    "primers oligo-order quote --template-xlsx requires --delivery-form matching an exact template option"
+                        .to_string()
+                })?;
+                let output_path =
+                    std::path::Path::new(output_dir).join("metabion_single_dna_oligo_order.xlsx");
+                let manifest =
+                    crate::metabion_order_xlsx::write_metabion_single_dna_oligo_workbook(
+                        &form,
+                        template_xlsx,
+                        &output_path,
+                        delivery_form,
+                    )?;
+                let manifest_text = serde_json::to_string_pretty(&manifest).map_err(|error| {
+                    format!("Could not serialize metabion XLSX manifest: {error}")
+                })?;
+                report
+                    .service_ready_bundle
+                    .local_files
+                    .push(ExternalServiceArtifactRef {
+                        artifact_kind: "vendor_order_template_xlsx".to_string(),
+                        path: manifest.output_path.clone(),
+                        checksum_sha256: Some(manifest.output_sha256.clone()),
+                        description: format!(
+                            "Populated metabion single-DNA-oligo workbook from template {} (template SHA-256 {}). No order was submitted.",
+                            manifest.template_path, manifest.template_sha256
+                        ),
+                    });
+                report
+                    .service_ready_bundle
+                    .inline_payloads
+                    .push(ExternalServiceInlinePayload {
+                        payload_kind: "vendor_order_template_manifest_json".to_string(),
+                        content_type: "application/json".to_string(),
+                        text: manifest_text,
+                        description: "Hash-bound manifest for the populated vendor XLSX workbook."
+                            .to_string(),
+                    });
+                suppress_missing_catalog_template_warning_after_explicit_export(&mut report);
+            }
             if let Some(output_dir) = output_dir.as_deref() {
                 service_readiness::write_external_service_quote_bundle(&mut report, output_dir)?;
             }
@@ -68478,11 +68587,20 @@ fn execute_op_command(
             });
         }
         Operation::InspectObservedTranscriptStructuresFromSam {
-            path, expected_result, table, rows, verify_artifacts,
+            path,
+            expected_result,
+            table,
+            rows,
+            verify_artifacts,
         } => {
             let inspection = GentleEngine::inspect_observed_transcript_structures_from_sam(
-                path, expected_result.as_deref(), table, *rows, *verify_artifacts,
-            ).map_err(|e| e.to_string())?;
+                path,
+                expected_result.as_deref(),
+                table,
+                *rows,
+                *verify_artifacts,
+            )
+            .map_err(|e| e.to_string())?;
             return Ok(ShellRunResult {
                 state_changed: false,
                 output: json!({"result":{"observed_sam_inspection":inspection}}),
@@ -68587,10 +68705,15 @@ fn execute_op_command(
             });
         }
         Operation::InspectPrimerPayloadJunctions { request } => {
-            let report = engine.inspect_primer_payload_junctions(*request.clone(), &mut |progress| {
-                forward_shell_progress(options, progress).unwrap_or(false)
-            }).map_err(|e|e.to_string())?;
-            return Ok(ShellRunResult { state_changed:false, output:json!({"result":{"primer_payload_junctions":report}}) });
+            let report = engine
+                .inspect_primer_payload_junctions(*request.clone(), &mut |progress| {
+                    forward_shell_progress(options, progress).unwrap_or(false)
+                })
+                .map_err(|e| e.to_string())?;
+            return Ok(ShellRunResult {
+                state_changed: false,
+                output: json!({"result":{"primer_payload_junctions":report}}),
+            });
         }
         Operation::RedesignRtPrimers { request } => {
             let report = engine
@@ -68616,32 +68739,42 @@ fn execute_op_command(
         }
         Operation::InterpretCdnaAlleles { request } => {
             use crate::allele_hash_screen::interpretation::{self, Format};
-            let report=interpretation::interpret_cdna_files(*request.clone(),&mut |progress|forward_shell_progress(options,progress).unwrap_or(false))
-                .map_err(|e|e.to_string())?;
-            let text=if request.format!=Format::Json {Some(interpretation::render(&report,request.format).map_err(|e|e.to_string())?)} else {None};
-            let mut output=json!({"result":{"cdna_allele_interpretation":report}});
-            if let Some(text)=text {
-                output["cdna_interpretation_projection"]=json!({"format":request.format,"text":text});
+            let report = interpretation::interpret_cdna_files(*request.clone(), &mut |progress| {
+                forward_shell_progress(options, progress).unwrap_or(false)
+            })
+            .map_err(|e| e.to_string())?;
+            let text = if request.format != Format::Json {
+                Some(interpretation::render(&report, request.format).map_err(|e| e.to_string())?)
+            } else {
+                None
+            };
+            let mut output = json!({"result":{"cdna_allele_interpretation":report}});
+            if let Some(text) = text {
+                output["cdna_interpretation_projection"] =
+                    json!({"format":request.format,"text":text});
             }
-            return Ok(ShellRunResult{state_changed:false,output});
+            return Ok(ShellRunResult {
+                state_changed: false,
+                output,
+            });
         }
         Operation::DeriveCodingTranscriptModels { request } => {
             let report = crate::allele_hash_screen::derive_coding_transcript_models(
-                *request.clone(), &mut |progress| {
-                    forward_shell_progress(options, progress).unwrap_or(false)
-                },
-            ).map_err(|e| e.to_string())?;
+                *request.clone(),
+                &mut |progress| forward_shell_progress(options, progress).unwrap_or(false),
+            )
+            .map_err(|e| e.to_string())?;
             return Ok(ShellRunResult {
                 state_changed: false,
                 output: json!({"result":{"coding_transcript_models":report}}),
             });
         }
         Operation::CompareCdnaAlleles { request } => {
-            let report = crate::allele_hash_screen::compare_cdna_files(
-                *request.clone(), &mut |progress| {
+            let report =
+                crate::allele_hash_screen::compare_cdna_files(*request.clone(), &mut |progress| {
                     forward_shell_progress(options, progress).unwrap_or(false)
-                },
-            ).map_err(|e| e.to_string())?;
+                })
+                .map_err(|e| e.to_string())?;
             return Ok(ShellRunResult {
                 state_changed: false,
                 output: json!({"result":{"cdna_allele_comparison":report}}),

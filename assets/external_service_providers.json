@@ -208,11 +208,14 @@
             "normalized_line_items_json",
             "normalized_line_items_csv",
             "email_draft_markdown",
-            "guided_wop_checklist"
+            "guided_wop_checklist",
+            "vendor_order_template_xlsx",
+            "vendor_order_template_manifest_json"
           ],
           "notes": [
             "Ordering can proceed through WOP or email with the pre-formatted Excel order form.",
-            "GENtle v1 prepares quote/order handoff artifacts only."
+            "GENtle prepares quote/order handoff artifacts only.",
+            "When the caller supplies the current official single-DNA-oligo XLSX, GENtle can fill a validated local copy and bind it to a manifest; it does not download or submit the workbook."
           ]
         },
         {
@@ -278,15 +281,16 @@
           "template_url": "https://www.metabion.com/knowledge-hub/downloads/order-forms",
           "template_format": "xlsx",
           "field_map": {
-            "name": "Name of the oligo/s",
-            "sequence": "Sequence of the oligo/s in 5'-3' orientation",
-            "yield_range": "Yield range",
-            "purification": "Purification required",
-            "delivery_form": "Delivery form",
-            "modifications": "Modifications"
+            "name": "Sequence name",
+            "sequence": "Sequence",
+            "scale": "Synthesis scale",
+            "purification": "Purification",
+            "delivery_form": "Shipping Condition",
+            "modifications": "5' Modification / 3' Modification / internal modification"
           },
           "notes": [
-            "The order-form page lists DNA Oligo single tube as a downloadable form."
+            "The order-form page lists DNA Oligo single tube as a downloadable form.",
+            "Local generation requires the official workbook headers Type through Comment in A1:P1 and preserves every non-order worksheet and ZIP member byte-for-byte."
           ]
         },
         {
@@ -364,7 +368,8 @@
       ],
       "warnings": [
         "GENtle v1 does not scrape WOP, submit orders, or store credentials.",
-        "Vendor templates are referenced by URL; local template-backed generation is optional and may be unavailable."
+        "GENtle never assumes a cached vendor template is current; a caller must supply the official local XLSX explicitly.",
+        "Template-backed generation fails closed on header/layout drift or unsupported order options."
       ]
     }
   ]

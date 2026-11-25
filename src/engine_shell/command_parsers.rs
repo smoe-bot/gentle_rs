@@ -6071,7 +6071,7 @@ fn parse_primers_oligo_order_command(tokens: &[String]) -> Result<ShellCommand, 
         "quote" => {
             if tokens.len() < 4 {
                 return Err(
-                    "primers oligo-order quote requires FORM_ID [--provider metabion|geneart] [--service-kind KIND] [--output-dir DIR]"
+                    "primers oligo-order quote requires FORM_ID [--provider metabion|geneart] [--service-kind KIND] [--output-dir DIR] [--template-xlsx FILE.xlsx --delivery-form TEXT]"
                         .to_string(),
                 );
             }
@@ -6079,6 +6079,8 @@ fn parse_primers_oligo_order_command(tokens: &[String]) -> Result<ShellCommand, 
             let mut provider: Option<String> = None;
             let mut service_kind: Option<String> = None;
             let mut output_dir: Option<String> = None;
+            let mut template_xlsx: Option<String> = None;
+            let mut delivery_form: Option<String> = None;
             let mut idx = 4usize;
             while idx < tokens.len() {
                 match tokens[idx].as_str() {
@@ -6106,6 +6108,22 @@ fn parse_primers_oligo_order_command(tokens: &[String]) -> Result<ShellCommand, 
                             "primers oligo-order quote",
                         )?);
                     }
+                    "--template-xlsx" => {
+                        template_xlsx = Some(parse_option_path(
+                            tokens,
+                            &mut idx,
+                            "--template-xlsx",
+                            "primers oligo-order quote",
+                        )?);
+                    }
+                    "--delivery-form" => {
+                        delivery_form = Some(parse_option_path(
+                            tokens,
+                            &mut idx,
+                            "--delivery-form",
+                            "primers oligo-order quote",
+                        )?);
+                    }
                     other => {
                         return Err(format!(
                             "Unknown option '{other}' for primers oligo-order quote"
@@ -6118,6 +6136,8 @@ fn parse_primers_oligo_order_command(tokens: &[String]) -> Result<ShellCommand, 
                 provider,
                 service_kind,
                 output_dir,
+                template_xlsx,
+                delivery_form,
             })
         }
         "review-dedup" => {
@@ -6527,38 +6547,42 @@ pub(super) fn parse_primers_command(tokens: &[String]) -> Result<ShellCommand, S
                 return Err("primers redesign-rt requires REQUEST_JSON_OR_@FILE".into());
             }
             let request = parse_required_json_payload::<crate::engine::RedesignRtPrimersRequest>(
-                &tokens[2], "RT primer redesign request",
+                &tokens[2],
+                "RT primer redesign request",
             )?;
             Ok(ShellCommand::Op {
                 payload: serde_json::to_string(&Operation::RedesignRtPrimers {
                     request: Box::new(request),
-                }).map_err(|e| e.to_string())?,
+                })
+                .map_err(|e| e.to_string())?,
             })
         }
         "compare-rt-candidates" => {
             if tokens.len() != 3 {
                 return Err("primers compare-rt-candidates requires REQUEST_JSON_OR_@FILE".into());
             }
-            let request = parse_required_json_payload::<crate::engine::CompareRtPrimerCandidatesRequest>(
-                &tokens[2], "RT primer comparison request",
-            )?;
+            let request = parse_required_json_payload::<
+                crate::engine::CompareRtPrimerCandidatesRequest,
+            >(&tokens[2], "RT primer comparison request")?;
             Ok(ShellCommand::Op {
                 payload: serde_json::to_string(&Operation::CompareRtPrimerCandidates {
                     request: Box::new(request),
-                }).map_err(|e| e.to_string())?,
+                })
+                .map_err(|e| e.to_string())?,
             })
         }
         "assess-rt-candidates" => {
             if tokens.len() != 3 {
                 return Err("primers assess-rt-candidates requires REQUEST_JSON_OR_@FILE".into());
             }
-            let request = parse_required_json_payload::<crate::engine::AssessRtPrimerCandidatesRequest>(
-                &tokens[2], "RT primer assessment request",
-            )?;
+            let request = parse_required_json_payload::<
+                crate::engine::AssessRtPrimerCandidatesRequest,
+            >(&tokens[2], "RT primer assessment request")?;
             Ok(ShellCommand::Op {
                 payload: serde_json::to_string(&Operation::AssessRtPrimerCandidates {
                     request: Box::new(request),
-                }).map_err(|e| e.to_string())?,
+                })
+                .map_err(|e| e.to_string())?,
             })
         }
         "design-transcript-capture-pool" => {
@@ -13675,13 +13699,14 @@ pub(super) fn parse_rna_reads_command(tokens: &[String]) -> Result<ShellCommand,
             if tokens.len() != 3 {
                 return Err("Use rna-reads coding-models-derive REQUEST_JSON_OR_@FILE".into());
             }
-            let request = parse_required_json_payload::<crate::allele_hash_screen::CodingTranscriptModelsRequest>(
-                &tokens[2], "coding transcript models request",
-            )?;
+            let request = parse_required_json_payload::<
+                crate::allele_hash_screen::CodingTranscriptModelsRequest,
+            >(&tokens[2], "coding transcript models request")?;
             Ok(ShellCommand::Op {
                 payload: serde_json::to_string(&Operation::DeriveCodingTranscriptModels {
                     request: Box::new(request),
-                }).map_err(|e| e.to_string())?,
+                })
+                .map_err(|e| e.to_string())?,
             })
         }
         "transcript-annotation-prepare" | "transcript-annotation-cancel" => {
@@ -13827,9 +13852,7 @@ pub(super) fn parse_rna_reads_command(tokens: &[String]) -> Result<ShellCommand,
                         rows = Some(value.parse::<usize>().map_err(|_| "Invalid row count")?)
                     }
                     "--table" if table.is_none() => table = Some(value.clone()),
-                    "--binding" if binding.is_none() => {
-                        binding = Some(value.clone())
-                    }
+                    "--binding" if binding.is_none() => binding = Some(value.clone()),
                     _ => {
                         return Err("Unknown or duplicate transcript-structures-show option".into());
                     }
@@ -13843,9 +13866,15 @@ pub(super) fn parse_rna_reads_command(tokens: &[String]) -> Result<ShellCommand,
             let op = if tokens[1] == "transcript-structures-from-sam-show" {
                 Operation::InspectObservedTranscriptStructuresFromSam {
                     path: tokens[2].clone(),
-                    expected_result: binding.map(|raw| parse_required_json_payload::<
-                        crate::engine::ObservedSamResultBinding,
-                    >(&raw, "observed SAM result binding").map(Box::new)).transpose()?,
+                    expected_result: binding
+                        .map(|raw| {
+                            parse_required_json_payload::<crate::engine::ObservedSamResultBinding>(
+                                &raw,
+                                "observed SAM result binding",
+                            )
+                            .map(Box::new)
+                        })
+                        .transpose()?,
                     table: table.unwrap_or_else(|| "query_structures.tsv".into()),
                     rows,
                     verify_artifacts: verify,
@@ -13853,9 +13882,14 @@ pub(super) fn parse_rna_reads_command(tokens: &[String]) -> Result<ShellCommand,
             } else {
                 Operation::InspectObservedTranscriptStructures {
                     path: tokens[2].clone(),
-                    expected_result: binding.map(|raw| parse_required_json_payload::<
-                        crate::engine::ObservedTranscriptStructuresResultBinding,
-                    >(&raw, "observed transcript result binding").map(Box::new)).transpose()?,
+                    expected_result: binding
+                        .map(|raw| {
+                            parse_required_json_payload::<
+                                crate::engine::ObservedTranscriptStructuresResultBinding,
+                            >(&raw, "observed transcript result binding")
+                            .map(Box::new)
+                        })
+                        .transpose()?,
                     table: table.unwrap_or_else(|| "read_structures.tsv".into()),
                     rows,
                     verify_artifacts: verify,
@@ -13869,12 +13903,15 @@ pub(super) fn parse_rna_reads_command(tokens: &[String]) -> Result<ShellCommand,
             if tokens.len() != 3 {
                 return Err("rna-reads primer-junctions requires REQUEST_JSON_OR_@FILE".into());
             }
-            let request = parse_required_json_payload::<crate::engine::InspectPrimerPayloadJunctionsRequest>(
-                &tokens[2], "primer-payload junction inspection request",
-            )?;
-            Ok(ShellCommand::Op { payload: serde_json::to_string(
-                &Operation::InspectPrimerPayloadJunctions { request: Box::new(request) },
-            ).map_err(|e|e.to_string())? })
+            let request = parse_required_json_payload::<
+                crate::engine::InspectPrimerPayloadJunctionsRequest,
+            >(&tokens[2], "primer-payload junction inspection request")?;
+            Ok(ShellCommand::Op {
+                payload: serde_json::to_string(&Operation::InspectPrimerPayloadJunctions {
+                    request: Box::new(request),
+                })
+                .map_err(|e| e.to_string())?,
+            })
         }
         "primer-payload-prepare" | "primer-payload-summarize" | "primer-payload-cancel" => {
             if tokens.len() != 3 {
@@ -14142,28 +14179,42 @@ pub(super) fn parse_rna_reads_command(tokens: &[String]) -> Result<ShellCommand,
         }
         "allele-hash-screen" => {
             if tokens.get(2).is_some_and(|s| s == "--interpret-cdna") {
-                if tokens.len()!=4 && !(tokens.len()==6 && tokens[4]=="--format") {
+                if tokens.len() != 4 && !(tokens.len() == 6 && tokens[4] == "--format") {
                     return Err("Use rna-reads allele-hash-screen --interpret-cdna REQUEST_JSON_OR_@FILE [--format json|tsv|summary]".into());
                 }
-                let mut request=parse_required_json_payload::<crate::allele_hash_screen::interpretation::Request>(&tokens[3],"cDNA allele interpretation request")?;
-                if let Some(format)=tokens.get(5) {
-                    request.format=match format.as_str() {"json"=>crate::allele_hash_screen::interpretation::Format::Json,
-                        "tsv"=>crate::allele_hash_screen::interpretation::Format::Tsv,"summary"=>crate::allele_hash_screen::interpretation::Format::Summary,
-                        _=>return Err("Interpretation format must be json, tsv or summary".into())};
+                let mut request =
+                    parse_required_json_payload::<
+                        crate::allele_hash_screen::interpretation::Request,
+                    >(&tokens[3], "cDNA allele interpretation request")?;
+                if let Some(format) = tokens.get(5) {
+                    request.format = match format.as_str() {
+                        "json" => crate::allele_hash_screen::interpretation::Format::Json,
+                        "tsv" => crate::allele_hash_screen::interpretation::Format::Tsv,
+                        "summary" => crate::allele_hash_screen::interpretation::Format::Summary,
+                        _ => {
+                            return Err("Interpretation format must be json, tsv or summary".into());
+                        }
+                    };
                 }
-                return Ok(ShellCommand::Op{payload:serde_json::to_string(&Operation::InterpretCdnaAlleles{request:Box::new(request)}).map_err(|e|e.to_string())?});
+                return Ok(ShellCommand::Op {
+                    payload: serde_json::to_string(&Operation::InterpretCdnaAlleles {
+                        request: Box::new(request),
+                    })
+                    .map_err(|e| e.to_string())?,
+                });
             }
             if tokens.get(2).is_some_and(|s| s == "--compare-cdna") {
                 if tokens.len() != 4 {
                     return Err("rna-reads allele-hash-screen --compare-cdna requires REQUEST_JSON_OR_@FILE".into());
                 }
-                let request = parse_required_json_payload::<crate::allele_hash_screen::CdnaFileComparisonRequest>(
-                    &tokens[3], "cDNA allele comparison request",
-                )?;
+                let request = parse_required_json_payload::<
+                    crate::allele_hash_screen::CdnaFileComparisonRequest,
+                >(&tokens[3], "cDNA allele comparison request")?;
                 return Ok(ShellCommand::Op {
                     payload: serde_json::to_string(&Operation::CompareCdnaAlleles {
                         request: Box::new(request),
-                    }).map_err(|e| e.to_string())?,
+                    })
+                    .map_err(|e| e.to_string())?,
                 });
             }
             let mut gene: Option<String> = None;

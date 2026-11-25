@@ -5246,10 +5246,11 @@ than GeneArt-, metabion-, or portal-specific fields.
     and guided portal/WOP checklists
   - no vendor order, cart submission, direct API upload, status polling, or QAD
     retrieval is performed until a later confirmed direct-integration phase
-  - Metabion v1 supports `provider = metabion` for DNA single-tube oligos and
-    m-block DNA fragments/libraries as quote/handoff artifacts only; template
-    URLs are advisory, and missing local templates produce warnings rather than
-    hard quote-handoff failures
+  - Metabion supports `provider = metabion` for DNA single-tube oligos and
+    m-block DNA fragments/libraries as quote/handoff artifacts only. For a
+    single-tube oligo quote, `--template-xlsx` plus `--delivery-form` activates
+    the guarded local official-workbook exporter described below; without those
+    flags, template URLs remain advisory and the neutral handoff still succeeds
   - when `--output-dir DIR` is supplied, inline handoff payloads are also
     materialized as deterministic local files under `DIR`; the returned quote
     report records those generated files in
@@ -14643,7 +14644,7 @@ Primer-design shell command family (implemented):
   - `primers oligo-order show FORM_ID`
   - `primers oligo-order export FORM_ID OUTPUT.json`
   - `primers oligo-order route FORM_ID`
-  - `primers oligo-order quote FORM_ID [--provider metabion|geneart] [--service-kind KIND] [--output-dir DIR]`
+  - `primers oligo-order quote FORM_ID [--provider metabion|geneart] [--service-kind KIND] [--output-dir DIR] [--template-xlsx FILE.xlsx] [--delivery-form TEXT]`
   - `primers oligo-order review-dedup FORM_ID [--reviewer NAME] [--duplicate-action keep-separate] [--note TEXT]`
 - `primers design` expects an operation payload whose root variant is
   `{"DesignPrimerPairs": {...}}`.
@@ -15588,7 +15589,13 @@ Primer-pair alternative frontier:
     `review_required`; run `primers oligo-order review-dedup FORM_ID` first.
     When provider or service kind is omitted, GENtle uses the delivery-route
     recommendation. `--output-dir` writes the same JSON/CSV/Markdown bundle as
-    `services project-quote`.
+    `services project-quote`. For `metabion` + `dna_oligo_single_tube`, supplying
+    both `--template-xlsx` and the exact `--delivery-form` additionally fills a
+    validated copy of the caller-supplied official workbook. The exporter checks
+    the expected 16-column `Oligos` header/layout, refuses unsupported choices or
+    modifications, writes only order cells, and preserves all other workbook ZIP
+    members byte-for-byte. It emits a SHA-256-bound manifest and never downloads,
+    uploads, emails, or submits the form.
   - oligo-order quote bundles preserve neutral line-item fields such as
     `line_id`, `line_no`, `name`, `role`, `sequence_5_to_3`, `length_nt`,
     `modifications`, `scale`, `purification`, report/rank provenance, and
