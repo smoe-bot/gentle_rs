@@ -46022,6 +46022,179 @@ fn test_guide_set_duplicate_ids_rejected() {
     assert!(err.message.contains("Duplicate guide_id"));
 }
 
+#[cfg(unix)]
+#[test]
+fn test_guide_off_target_search_persists_provenance_and_cascades_on_delete() {
+    let dir = tempdir().expect("tempdir");
+    let reference_dir = dir.path().join("reference");
+    fs::create_dir(&reference_dir).expect("reference dir");
+    fs::write(reference_dir.join("chr1.fa"), ">chr1\nACGT\n").expect("reference fasta");
+    let tool = dir.path().join("fake-crispritz");
+    fs::write(
+        &tool,
+        r##"#!/bin/sh
+set -eu
+if [ "${1:-}" = version ]; then
+  printf 'CRISPRitz v2.10.0-test\n'
+  exit 0
+fi
+if [ "${1:-}" != search ]; then exit 2; fi
+prefix="$5"
+cat > "${prefix}.targets.txt" <<'EOF'
+#Bulge_type	crRNA	DNA	Chromosome	Position	Cluster Position	Direction	Mismatches	Bulge_Size	Total
+X	GACCTGTTGACGATGTTCCANNN	GACCTGTTGACGATGTTCCAAGG	chr1	346	346	+	0	0	0
+EOF
+"##,
+    )
+    .expect("fake tool");
+    let mut permissions = fs::metadata(&tool).expect("tool metadata").permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&tool, permissions).expect("tool permissions");
+
+    let mut engine = GentleEngine::from_state(ProjectState::default());
+    engine
+        .apply(Operation::UpsertGuideSet {
+            guide_set_id: "tp73_guides".to_string(),
+            guides: vec![GuideCandidate {
+                guide_id: "g1".to_string(),
+                seq_id: "tp73".to_string(),
+                start_0based: 100,
+                end_0based_exclusive: 120,
+                strand: "+".to_string(),
+                protospacer: "GACCTGTTGACGATGTTCCA".to_string(),
+                pam: "AGG".to_string(),
+                nuclease: "SpCas9".to_string(),
+                cut_offset_from_protospacer_start: 17,
+                rank: Some(1),
+            }],
+        })
+        .expect("upsert guide set");
+    engine
+        .apply(Operation::RunGuideOffTargetSearch {
+            request: GuideOffTargetSearchRequest {
+                report_id: "tp73_crispritz".to_string(),
+                guide_set_id: "tp73_guides".to_string(),
+                reference_id: "synthetic_chr1".to_string(),
+                reference_path: reference_dir.display().to_string(),
+                reference_kind: GuideOffTargetReferenceKind::PlainFastaDirectory,
+                reference_manifest_path: None,
+                reference_manifest_sha256: None,
+                nuclease: "SpCas9".to_string(),
+                pam_pattern: "NNNNNNNNNNNNNNNNNNNNNGG".to_string(),
+                pam_length: 3,
+                pam_side: GuidePamSide::ThreePrime,
+                max_mismatches: 2,
+                max_dna_bulges: 0,
+                max_rna_bulges: 0,
+                threads: 1,
+                max_hits: 10,
+                executable: Some(tool.display().to_string()),
+            },
+        })
+        .expect("run off-target search");
+    let report = engine
+        .guide_off_target_report("tp73_crispritz")
+        .expect("stored report");
+    assert_eq!(report.schema, "gentle.guide_off_target_report.v1");
+    assert_eq!(report.status, "search_complete");
+    assert_eq!(report.reference_validation, "path_only_unverified");
+    assert_eq!(report.hits.len(), 1);
+    assert_eq!(report.hits[0].guide_ids, vec!["g1"]);
+    assert_eq!(report.hits[0].crispritz_position, 346);
+    assert!(report.tool.executable_sha256.starts_with("sha256:"));
+    assert!(!report.clinical_use);
+    assert!(!report.ordering_ready);
+
+    engine
+        .apply(Operation::DeleteGuideSet {
+            guide_set_id: "tp73_guides".to_string(),
+        })
+        .expect("delete guide set");
+    assert!(engine.list_guide_off_target_reports().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_guide_off_target_malformed_output_is_fail_closed() {
+    let dir = tempdir().expect("tempdir");
+    let reference_dir = dir.path().join("reference");
+    fs::create_dir(&reference_dir).expect("reference dir");
+    fs::write(reference_dir.join("chr1.fa"), ">chr1\nACGT\n").expect("reference fasta");
+    let tool = dir.path().join("fake-crispritz");
+    fs::write(
+        &tool,
+        r##"#!/bin/sh
+set -eu
+if [ "${1:-}" = version ]; then printf 'CRISPRitz v2.10.0-test\n'; exit 0; fi
+prefix="$5"
+printf 'not-a-valid-header\n' > "${prefix}.targets.txt"
+"##,
+    )
+    .expect("fake tool");
+    let mut permissions = fs::metadata(&tool).expect("tool metadata").permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&tool, permissions).expect("tool permissions");
+    let mut engine = GentleEngine::from_state(ProjectState::default());
+    engine
+        .apply(Operation::UpsertGuideSet {
+            guide_set_id: "guides".to_string(),
+            guides: vec![GuideCandidate {
+                guide_id: "g1".to_string(),
+                seq_id: "s".to_string(),
+                start_0based: 0,
+                end_0based_exclusive: 20,
+                strand: "+".to_string(),
+                protospacer: "GACCTGTTGACGATGTTCCA".to_string(),
+                pam: "AGG".to_string(),
+                nuclease: "SpCas9".to_string(),
+                cut_offset_from_protospacer_start: 17,
+                rank: None,
+            }],
+        })
+        .expect("upsert");
+    let before = engine
+        .state()
+        .metadata
+        .get(GUIDE_DESIGN_METADATA_KEY)
+        .cloned();
+    let error = engine
+        .apply(Operation::RunGuideOffTargetSearch {
+            request: GuideOffTargetSearchRequest {
+                report_id: "bad".to_string(),
+                guide_set_id: "guides".to_string(),
+                reference_id: "synthetic".to_string(),
+                reference_path: reference_dir.display().to_string(),
+                reference_kind: GuideOffTargetReferenceKind::PlainFastaDirectory,
+                reference_manifest_path: None,
+                reference_manifest_sha256: None,
+                nuclease: "SpCas9".to_string(),
+                pam_pattern: "NNNNNNNNNNNNNNNNNNNNNGG".to_string(),
+                pam_length: 3,
+                pam_side: GuidePamSide::ThreePrime,
+                max_mismatches: 2,
+                max_dna_bulges: 0,
+                max_rna_bulges: 0,
+                threads: 1,
+                max_hits: 10,
+                executable: Some(tool.display().to_string()),
+            },
+        })
+        .expect_err("malformed output must fail");
+    assert!(
+        error
+            .message
+            .contains("Unexpected CRISPRitz targets header")
+    );
+    assert_eq!(
+        before,
+        engine
+            .state()
+            .metadata
+            .get(GUIDE_DESIGN_METADATA_KEY)
+            .cloned()
+    );
+}
+
 #[test]
 fn test_compute_dotplot_stores_and_retrieves_view() {
     let mut state = ProjectState::default();

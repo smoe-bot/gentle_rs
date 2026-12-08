@@ -1393,7 +1393,7 @@ pub(super) fn parse_candidates_command(tokens: &[String]) -> Result<ShellCommand
 pub(super) fn parse_guides_command(tokens: &[String]) -> Result<ShellCommand, String> {
     if tokens.len() < 2 {
         return Err(
-            "guides requires a subcommand: list, show, put, delete, filter, filter-show, oligos-generate, oligos-list, oligos-show, oligos-export, protocol-export"
+            "guides requires a subcommand: list, show, put, delete, filter, filter-show, oligos-generate, oligos-list, oligos-show, oligos-export, protocol-export, off-target-run, off-target-list, off-target-show"
                 .to_string(),
         );
     }
@@ -1710,8 +1710,36 @@ pub(super) fn parse_guides_command(tokens: &[String]) -> Result<ShellCommand, St
                 include_qc_checklist,
             })
         }
+        "off-target-run" => {
+            if tokens.len() != 4 || !matches!(tokens[2].as_str(), "--request" | "--request-file") {
+                return Err(
+                    "guides off-target-run requires --request JSON|@FILE or --request-file PATH"
+                        .to_string(),
+                );
+            }
+            let request_json = if tokens[2] == "--request-file" {
+                format!("@{}", tokens[3])
+            } else {
+                tokens[3].clone()
+            };
+            Ok(ShellCommand::GuidesOffTargetRun { request_json })
+        }
+        "off-target-list" => {
+            if tokens.len() != 2 {
+                return Err("guides off-target-list takes no options".to_string());
+            }
+            Ok(ShellCommand::GuidesOffTargetList)
+        }
+        "off-target-show" => {
+            if tokens.len() != 3 {
+                return Err("guides off-target-show requires REPORT_ID".to_string());
+            }
+            Ok(ShellCommand::GuidesOffTargetShow {
+                report_id: tokens[2].clone(),
+            })
+        }
         other => Err(format!(
-            "Unknown guides subcommand '{other}' (expected list, show, put, delete, filter, filter-show, oligos-generate, oligos-list, oligos-show, oligos-export, protocol-export)"
+            "Unknown guides subcommand '{other}' (expected list, show, put, delete, filter, filter-show, oligos-generate, oligos-list, oligos-show, oligos-export, protocol-export, off-target-run, off-target-list, off-target-show)"
         )),
     }
 }

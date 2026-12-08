@@ -1,8 +1,10 @@
 # gRNA Design Spec (Draft v0.1)
 
-Status review: 2026-10-07. The practical-filter/oligo baseline below exists;
-advanced model/off-target work and additional workflow packaging remain future
-scope. This is a contract/status review, not new experimental acceptance.
+Status review: 2026-12-08. The practical-filter/oligo baseline below exists. A
+provenance-bound CRISPRitz runner and report import now provide exhaustive
+computational hit evidence; ranking, patient/population variation, experimental
+specificity and additional workflow packaging remain future scope. This is a
+contract/status review, not new experimental acceptance.
 
 This document defines a first implementation-oriented spec for gRNA
 design in GENtle, focused on:
@@ -14,8 +16,8 @@ design in GENtle, focused on:
 Status: implementation draft. Guide-candidate operations are now implemented in
 the shared engine/shell layer (`UpsertGuideSet`, `DeleteGuideSet`,
 `FilterGuidesPractical`, `GenerateGuideOligos`, `ExportGuideOligos`,
-`ExportGuideProtocolText`). Remaining scope is macro/template packaging and
-advanced scoring/off-target models.
+`ExportGuideProtocolText`, `RunGuideOffTargetSearch`). Remaining scope is
+macro/template packaging and advanced scoring/ranking models.
 
 ## 1. Goals and non-goals
 
@@ -30,7 +32,8 @@ Goals (this phase):
 Non-goals (later phases):
 
 - Full on-target efficacy model integration.
-- Full off-target genome search and ranking.
+- Cross-backend off-target ranking and specificity confirmation. CRISPRitz
+  search itself is implemented, but does not establish safety or activity.
 - Base/prime editor-specific edit window simulation.
 
 ## 2. Data model (implemented baseline)
@@ -334,7 +337,7 @@ This keeps guide design reproducible across GUI/CLI/shell.
 
 1. guide-design macro/template packaging over shared shell/workflow layer
 2. advanced ranking hooks (on-target efficacy model integration points)
-3. off-target model/search integration
+3. off-target ranking/model integration beyond the implemented CRISPRitz search
 4. GUI panel focused on guide-design operation composition
 
 ## 8. Acceptance criteria for phase 1

@@ -7,7 +7,7 @@ These topic links do not imply identical feature coverage across interfaces.
 
 Guide-design capability status:
 
-- `gentle_cli`: supported as first-class `guides ...` commands and shared-shell `guides ...` commands, backed by shared engine operations (`UpsertGuideSet`, `DeleteGuideSet`, `FilterGuidesPractical`, `GenerateGuideOligos`, `ExportGuideOligos`, `ExportGuideProtocolText`)
+- `gentle_cli`: supported as first-class `guides ...` commands and shared-shell `guides ...` commands, backed by shared engine operations (`UpsertGuideSet`, `DeleteGuideSet`, `FilterGuidesPractical`, `GenerateGuideOligos`, `ExportGuideOligos`, `ExportGuideProtocolText`, `RunGuideOffTargetSearch`)
 - `gentle_js`: supported via `apply_operation` with the same guide-design operations
 - `gentle_lua`: supported via `apply_operation` with the same guide-design operations
 
@@ -25,6 +25,9 @@ Guide-design capability status:
     - `guides oligos-show OLIGO_SET_ID`
     - `guides oligos-export GUIDE_SET_ID OUTPUT_PATH [--format csv_table|plate_csv|fasta] [--plate 96|384] [--oligo-set ID]`
     - `guides protocol-export GUIDE_SET_ID OUTPUT_PATH [--oligo-set ID] [--no-qc]`
+    - `guides off-target-run (--request JSON|@FILE|--request-file PATH)`
+    - `guides off-target-list`
+    - `guides off-target-show REPORT_ID`
 
 Guide-design commands (`gentle_cli guides ...` and `gentle_cli shell 'guides ...'`):
 
@@ -53,6 +56,25 @@ Guide-design commands (`gentle_cli guides ...` and `gentle_cli shell 'guides ...
   - Exports oligo rows for ordering or plate layouts.
 - `guides protocol-export GUIDE_SET_ID OUTPUT_PATH [--oligo-set ID] [--no-qc]`
   - Exports a human-readable wet-lab protocol text for generated oligos.
+- `guides off-target-run (--request JSON|@FILE|--request-file PATH)`
+  - Runs CRISPRitz without shell interpolation and persists a
+    `gentle.guide_off_target_report.v1` report.
+  - Plain FASTA-directory references support mismatch-only searches. DNA/RNA
+    bulges require a CRISPRitz index directory.
+  - An optional reference-manifest path and expected SHA-256 bind the search to
+    an exact prepared reference; without them the report is explicitly marked
+    `path_only_unverified`.
+  - Output above `max_hits`, malformed headers/rows, failed tool execution or a
+    manifest mismatch abort without storing a partial report.
+- `guides off-target-list`
+  - Lists persisted off-target report summaries.
+- `guides off-target-show REPORT_ID`
+  - Returns the complete persisted hit and provenance report.
+
+The executable defaults to `crispritz` on `PATH`; set
+`GENTLE_CRISPRITZ_BIN` or the request's `executable` field to bind a specific
+binary. Reports retain raw CRISPRitz coordinates and explicitly set
+`clinical_use=false` and `ordering_ready=false`.
 
 <!-- manual-page-nav:start -->
 

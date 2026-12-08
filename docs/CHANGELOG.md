@@ -14,6 +14,15 @@
   a network call. Keep pair roles, source claims and missing literature
   citations visible and separate from computed exact oligo placements.
 
+## 2026-12-08 - Run Provenance-Bound CRISPRitz Off-Target Searches
+
+- Run CRISPRitz through the shared guide operation contract and persist the
+  complete hit list with executable, input, reference and output provenance.
+  Malformed or oversized output fails closed without changing project state.
+- Preserve CRISPRitz `Position` and `Cluster Position` values without silently
+  converting coordinates. Reports explicitly remain computational evidence,
+  not specificity confirmation, clinical guidance or an ordering decision.
+
 ## 2026-12-08 - Rotate Circular DNA Maps
 
 - Turn and reset circular DNA maps without changing sequence coordinates,

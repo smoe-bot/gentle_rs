@@ -6107,6 +6107,7 @@ const PUBLIC_ENGINE_OPERATION_NAMES: &[&str] = &[
     "GenerateGuideOligos",
     "ExportGuideOligos",
     "ExportGuideProtocolText",
+    "RunGuideOffTargetSearch",
     "ExportFeaturesBed",
     "InspectSequenceContextView",
     "ExportSequenceContextBundle",

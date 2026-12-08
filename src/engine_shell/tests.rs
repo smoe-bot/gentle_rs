@@ -20583,6 +20583,24 @@ fn execute_guides_commands_end_to_end() {
 }
 
 #[test]
+fn parse_guide_off_target_commands() {
+    let run = parse_shell_line("guides off-target-run --request-file request.json")
+        .expect("parse off-target run");
+    assert!(matches!(
+        run,
+        ShellCommand::GuidesOffTargetRun { request_json } if request_json == "@request.json"
+    ));
+    assert!(matches!(
+        parse_shell_line("guides off-target-list").expect("parse list"),
+        ShellCommand::GuidesOffTargetList
+    ));
+    assert!(matches!(
+        parse_shell_line("guides off-target-show report_1").expect("parse show"),
+        ShellCommand::GuidesOffTargetShow { report_id } if report_id == "report_1"
+    ));
+}
+
+#[test]
 fn execute_primers_design_list_show_export() {
     let mut state = ProjectState::default();
     state.sequences.insert(

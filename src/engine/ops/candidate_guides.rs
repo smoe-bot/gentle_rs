@@ -569,22 +569,36 @@ impl GentleEngine {
             let _ = store.oligo_sets.remove(oligo_id);
         }
         let _ = store.latest_oligo_set_by_guide_set.remove(&guide_set_id);
+        let report_ids = store
+            .off_target_reports
+            .iter()
+            .filter(|(_, report)| report.guide_set_id == guide_set_id)
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        for report_id in &report_ids {
+            let _ = store.off_target_reports.remove(report_id);
+        }
+        let _ = store
+            .latest_off_target_report_by_guide_set
+            .remove(&guide_set_id);
         if removed {
             Self::append_guide_design_audit(
                 &mut store,
                 "DeleteGuideSet",
                 &guide_set_id,
                 json!({
-                    "removed_oligo_sets": oligo_ids.len()
+                    "removed_oligo_sets": oligo_ids.len(),
+                    "removed_off_target_reports": report_ids.len()
                 }),
             );
         }
         self.write_guide_design_store(store)?;
         if removed {
             result.messages.push(format!(
-                "Deleted guide set '{}' and {} associated oligo set(s)",
+                "Deleted guide set '{}', {} associated oligo set(s), and {} off-target report(s)",
                 guide_set_id,
-                oligo_ids.len()
+                oligo_ids.len(),
+                report_ids.len()
             ));
         } else {
             result
@@ -2641,6 +2655,541 @@ impl GentleEngine {
                 name
             ));
         }
+        Ok(())
+    }
+
+    fn off_target_invalid(message: impl Into<String>) -> EngineError {
+        EngineError {
+            code: ErrorCode::InvalidInput,
+            message: message.into(),
+            cause_chain: vec![],
+        }
+    }
+
+    fn resolve_off_target_executable(configured: Option<&str>) -> Result<PathBuf, EngineError> {
+        let configured = configured
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                crate::tool_overrides::resolve_tool_executable("GENTLE_CRISPRITZ_BIN", "crispritz")
+            });
+        let candidate = PathBuf::from(&configured);
+        let resolved = if candidate.is_absolute() || candidate.components().count() > 1 {
+            candidate
+        } else {
+            env::var_os("PATH")
+                .into_iter()
+                .flat_map(|paths| env::split_paths(&paths).collect::<Vec<_>>())
+                .map(|dir| dir.join(&candidate))
+                .find(|path| path.is_file())
+                .ok_or_else(|| {
+                    Self::off_target_invalid(format!(
+                        "CRISPRitz executable '{}' was not found on PATH",
+                        configured
+                    ))
+                })?
+        };
+        resolved.canonicalize().map_err(|error| {
+            Self::off_target_invalid(format!(
+                "Could not resolve CRISPRitz executable '{}': {error}",
+                resolved.display()
+            ))
+        })
+    }
+
+    fn parse_crispritz_targets(
+        text: &str,
+        pam_length: usize,
+        pam_side: GuidePamSide,
+        guide_ids_by_spacer: &HashMap<String, Vec<String>>,
+        max_hits: usize,
+    ) -> Result<Vec<GuideOffTargetHit>, EngineError> {
+        let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+        let header = lines
+            .next()
+            .ok_or_else(|| Self::off_target_invalid("CRISPRitz targets output is empty"))?;
+        let normalized_header = header
+            .split('\t')
+            .map(|token| {
+                token
+                    .chars()
+                    .filter(|ch| ch.is_ascii_alphanumeric())
+                    .flat_map(char::to_lowercase)
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>();
+        let expected = vec![
+            "bulgetype",
+            "crrna",
+            "dna",
+            "chromosome",
+            "position",
+            "clusterposition",
+            "direction",
+            "mismatches",
+            "bulgesize",
+            "total",
+        ];
+        if normalized_header != expected {
+            return Err(Self::off_target_invalid(format!(
+                "Unexpected CRISPRitz targets header: '{}'",
+                header
+            )));
+        }
+
+        let mut hits = Vec::new();
+        for (row_index, line) in lines.enumerate() {
+            if hits.len() >= max_hits {
+                return Err(Self::off_target_invalid(format!(
+                    "CRISPRitz returned more than the configured max_hits ({max_hits}); refusing to truncate"
+                )));
+            }
+            let columns = line.split('\t').collect::<Vec<_>>();
+            if columns.len() != 10 {
+                return Err(Self::off_target_invalid(format!(
+                    "CRISPRitz targets row {} has {} columns, expected 10",
+                    row_index + 2,
+                    columns.len()
+                )));
+            }
+            if !matches!(columns[0], "X" | "DNA" | "RNA") {
+                return Err(Self::off_target_invalid(format!(
+                    "CRISPRitz targets row {} has unsupported bulge type '{}'",
+                    row_index + 2,
+                    columns[0]
+                )));
+            }
+            if !matches!(columns[6], "+" | "-") {
+                return Err(Self::off_target_invalid(format!(
+                    "CRISPRitz targets row {} has unsupported direction '{}'",
+                    row_index + 2,
+                    columns[6]
+                )));
+            }
+            let parse_u64 = |column: usize, label: &str| {
+                columns[column].parse::<u64>().map_err(|_| {
+                    Self::off_target_invalid(format!(
+                        "CRISPRitz targets row {} has invalid {label} '{}'",
+                        row_index + 2,
+                        columns[column]
+                    ))
+                })
+            };
+            let parse_usize = |column: usize, label: &str| {
+                columns[column].parse::<usize>().map_err(|_| {
+                    Self::off_target_invalid(format!(
+                        "CRISPRitz targets row {} has invalid {label} '{}'",
+                        row_index + 2,
+                        columns[column]
+                    ))
+                })
+            };
+            let mismatches = parse_usize(7, "mismatch count")?;
+            let bulge_size = parse_usize(8, "bulge size")?;
+            let total_differences = parse_usize(9, "total difference count")?;
+            if mismatches.saturating_add(bulge_size) != total_differences {
+                return Err(Self::off_target_invalid(format!(
+                    "CRISPRitz targets row {} has inconsistent mismatch/bulge/total counts",
+                    row_index + 2
+                )));
+            }
+            let normalized_crrna = columns[1]
+                .chars()
+                .filter(|ch| *ch != '-')
+                .flat_map(char::to_uppercase)
+                .collect::<String>();
+            if normalized_crrna.len() < pam_length {
+                return Err(Self::off_target_invalid(format!(
+                    "CRISPRitz targets row {} has a crRNA shorter than the PAM placeholder",
+                    row_index + 2
+                )));
+            }
+            let spacer = match pam_side {
+                GuidePamSide::ThreePrime => {
+                    normalized_crrna[..normalized_crrna.len() - pam_length].to_string()
+                }
+                GuidePamSide::FivePrime => normalized_crrna[pam_length..].to_string(),
+            };
+            let guide_ids = guide_ids_by_spacer.get(&spacer).cloned().ok_or_else(|| {
+                Self::off_target_invalid(format!(
+                    "CRISPRitz targets row {} cannot be associated with an input guide",
+                    row_index + 2
+                ))
+            })?;
+            hits.push(GuideOffTargetHit {
+                bulge_type: columns[0].to_string(),
+                crispritz_crrna: columns[1].to_string(),
+                crispritz_dna: columns[2].to_string(),
+                chromosome: columns[3].to_string(),
+                crispritz_position: parse_u64(4, "position")?,
+                crispritz_cluster_position: parse_u64(5, "cluster position")?,
+                direction: columns[6].to_string(),
+                mismatches,
+                bulge_size,
+                total_differences,
+                guide_ids,
+            });
+        }
+        Ok(hits)
+    }
+
+    pub(super) fn op_run_guide_off_target_search(
+        &mut self,
+        mut request: GuideOffTargetSearchRequest,
+        result: &mut OpResult,
+    ) -> Result<(), EngineError> {
+        request.report_id = Self::normalize_guide_set_id(&request.report_id)?;
+        request.guide_set_id = Self::normalize_guide_set_id(&request.guide_set_id)?;
+        request.reference_id = request.reference_id.trim().to_string();
+        request.nuclease = request.nuclease.trim().to_string();
+        request.pam_pattern = request.pam_pattern.trim().to_ascii_uppercase();
+        if request.reference_id.is_empty() || request.nuclease.is_empty() {
+            return Err(Self::off_target_invalid(
+                "reference_id and nuclease must be non-empty",
+            ));
+        }
+        if request.threads == 0 || request.max_hits == 0 || request.pam_length == 0 {
+            return Err(Self::off_target_invalid(
+                "threads, max_hits, and pam_length must be >= 1",
+            ));
+        }
+        if request.max_mismatches > 20 {
+            return Err(Self::off_target_invalid("max_mismatches must be <= 20"));
+        }
+        if matches!(
+            request.reference_kind,
+            GuideOffTargetReferenceKind::PlainFastaDirectory
+        ) && (request.max_dna_bulges > 0 || request.max_rna_bulges > 0)
+        {
+            return Err(Self::off_target_invalid(
+                "CRISPRitz bulge searches require a crispritz_index_directory reference",
+            ));
+        }
+        let store = self.read_guide_design_store();
+        let guide_set = store
+            .guide_sets
+            .get(&request.guide_set_id)
+            .cloned()
+            .ok_or_else(|| {
+                Self::off_target_invalid(format!("Guide set '{}' not found", request.guide_set_id))
+            })?;
+        if guide_set.guides.is_empty() {
+            return Err(Self::off_target_invalid("Guide set is empty"));
+        }
+        let mut guide_ids_by_spacer: HashMap<String, Vec<String>> = HashMap::new();
+        let spacer_length = guide_set.guides[0].protospacer.trim().len();
+        for guide in &guide_set.guides {
+            let spacer = guide.protospacer.trim().to_ascii_uppercase();
+            if spacer.len() != spacer_length
+                || !spacer
+                    .bytes()
+                    .all(|base| matches!(base, b'A' | b'C' | b'G' | b'T'))
+            {
+                return Err(Self::off_target_invalid(
+                    "All guides must have equal-length A/C/G/T-only protospacers",
+                ));
+            }
+            if guide.nuclease.trim() != request.nuclease {
+                return Err(Self::off_target_invalid(format!(
+                    "Guide '{}' declares nuclease '{}', not requested '{}'",
+                    guide.guide_id, guide.nuclease, request.nuclease
+                )));
+            }
+            guide_ids_by_spacer
+                .entry(spacer)
+                .or_default()
+                .push(guide.guide_id.clone());
+        }
+        let expected_pattern_len = spacer_length + request.pam_length;
+        let spacer_placeholder_is_valid = request.pam_pattern.len() == expected_pattern_len
+            && match request.pam_side {
+                GuidePamSide::ThreePrime => request.pam_pattern[..spacer_length]
+                    .bytes()
+                    .all(|base| base == b'N'),
+                GuidePamSide::FivePrime => request.pam_pattern[request.pam_length..]
+                    .bytes()
+                    .all(|base| base == b'N'),
+            };
+        if !spacer_placeholder_is_valid {
+            return Err(Self::off_target_invalid(format!(
+                "pam_pattern must contain {spacer_length} spacer N characters on the side implied by pam_side and {} PAM characters",
+                request.pam_length,
+            )));
+        }
+        if !request.pam_pattern.bytes().all(|base| {
+            matches!(
+                base,
+                b'A' | b'C'
+                    | b'G'
+                    | b'T'
+                    | b'R'
+                    | b'Y'
+                    | b'S'
+                    | b'W'
+                    | b'K'
+                    | b'M'
+                    | b'B'
+                    | b'D'
+                    | b'H'
+                    | b'V'
+                    | b'N'
+            )
+        }) {
+            return Err(Self::off_target_invalid(
+                "pam_pattern contains unsupported non-IUPAC DNA characters",
+            ));
+        }
+
+        let reference_path = PathBuf::from(request.reference_path.trim())
+            .canonicalize()
+            .map_err(|error| {
+                Self::off_target_invalid(format!(
+                    "Could not resolve reference directory '{}': {error}",
+                    request.reference_path
+                ))
+            })?;
+        if !reference_path.is_dir() {
+            return Err(Self::off_target_invalid(
+                "reference_path must be a directory",
+            ));
+        }
+        request.reference_path = reference_path.to_string_lossy().to_string();
+        let (manifest_path, manifest_hash, reference_validation) = match (
+            &request.reference_manifest_path,
+            &request.reference_manifest_sha256,
+        ) {
+            (None, None) => (None, None, "path_only_unverified".to_string()),
+            (Some(path), Some(expected)) => {
+                let path = PathBuf::from(path).canonicalize().map_err(|error| {
+                    Self::off_target_invalid(format!(
+                        "Could not resolve reference manifest '{}': {error}",
+                        path
+                    ))
+                })?;
+                let observed = format!(
+                    "sha256:{}",
+                    sha256_file_hex(&path).map_err(|error| {
+                        Self::off_target_invalid(format!(
+                            "Could not hash reference manifest '{}': {error}",
+                            path.display()
+                        ))
+                    })?
+                );
+                let expected = if expected.starts_with("sha256:") {
+                    expected.to_ascii_lowercase()
+                } else {
+                    format!("sha256:{}", expected.to_ascii_lowercase())
+                };
+                if observed != expected {
+                    return Err(Self::off_target_invalid(format!(
+                        "Reference manifest SHA-256 mismatch: expected {expected}, observed {observed}"
+                    )));
+                }
+                (
+                    Some(path.to_string_lossy().to_string()),
+                    Some(observed),
+                    "manifest_sha256_verified".to_string(),
+                )
+            }
+            _ => {
+                return Err(Self::off_target_invalid(
+                    "reference_manifest_path and reference_manifest_sha256 must be supplied together",
+                ));
+            }
+        };
+
+        let executable = Self::resolve_off_target_executable(request.executable.as_deref())?;
+        let executable_sha256 = format!(
+            "sha256:{}",
+            sha256_file_hex(&executable).map_err(|error| {
+                Self::off_target_invalid(format!(
+                    "Could not hash CRISPRitz executable '{}': {error}",
+                    executable.display()
+                ))
+            })?
+        );
+        let version = Command::new(&executable)
+            .arg("version")
+            .output()
+            .map_err(|error| {
+                Self::off_target_invalid(format!("Could not run CRISPRitz version: {error}"))
+            })?;
+        if !version.status.success() {
+            return Err(Self::off_target_invalid(format!(
+                "CRISPRitz version failed: {}",
+                String::from_utf8_lossy(&version.stderr).trim()
+            )));
+        }
+        let version_output = String::from_utf8_lossy(&version.stdout).trim().to_string();
+
+        let tempdir = tempfile::tempdir().map_err(|error| {
+            Self::off_target_invalid(format!(
+                "Could not create CRISPRitz work directory: {error}"
+            ))
+        })?;
+        let guides_path = tempdir.path().join("guides.txt");
+        let pam_path = tempdir.path().join("pam.txt");
+        let output_prefix = tempdir.path().join("off_targets");
+        let mut spacers = guide_ids_by_spacer.keys().cloned().collect::<Vec<_>>();
+        spacers.sort();
+        let guides_text = spacers
+            .iter()
+            .map(|spacer| match request.pam_side {
+                GuidePamSide::ThreePrime => {
+                    format!("{}{}", spacer, "N".repeat(request.pam_length))
+                }
+                GuidePamSide::FivePrime => {
+                    format!("{}{}", "N".repeat(request.pam_length), spacer)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        let signed_pam_length = match request.pam_side {
+            GuidePamSide::ThreePrime => request.pam_length as isize,
+            GuidePamSide::FivePrime => -(request.pam_length as isize),
+        };
+        let pam_text = format!("{} {}\n", request.pam_pattern, signed_pam_length);
+        std::fs::write(&guides_path, &guides_text).map_err(|error| {
+            Self::off_target_invalid(format!("Could not write CRISPRitz guide input: {error}"))
+        })?;
+        std::fs::write(&pam_path, &pam_text).map_err(|error| {
+            Self::off_target_invalid(format!("Could not write CRISPRitz PAM input: {error}"))
+        })?;
+        let mut arguments = vec![
+            "search".to_string(),
+            request.reference_path.clone(),
+            pam_path.to_string_lossy().to_string(),
+            guides_path.to_string_lossy().to_string(),
+            output_prefix.to_string_lossy().to_string(),
+            "-mm".to_string(),
+            request.max_mismatches.to_string(),
+        ];
+        if matches!(
+            request.reference_kind,
+            GuideOffTargetReferenceKind::CrispritzIndexDirectory
+        ) {
+            arguments.extend([
+                "-bDNA".to_string(),
+                request.max_dna_bulges.to_string(),
+                "-bRNA".to_string(),
+                request.max_rna_bulges.to_string(),
+            ]);
+        }
+        arguments.extend([
+            "-th".to_string(),
+            request.threads.to_string(),
+            "-r".to_string(),
+        ]);
+        let output = Command::new(&executable)
+            .args(&arguments)
+            .output()
+            .map_err(|error| {
+                Self::off_target_invalid(format!("Could not run CRISPRitz search: {error}"))
+            })?;
+        if !output.status.success() {
+            return Err(Self::off_target_invalid(format!(
+                "CRISPRitz search failed ({}): {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        let targets_path = PathBuf::from(format!("{}.targets.txt", output_prefix.display()));
+        let raw_output = std::fs::read(&targets_path).map_err(|error| {
+            Self::off_target_invalid(format!(
+                "CRISPRitz did not produce readable targets output '{}': {error}",
+                targets_path.display()
+            ))
+        })?;
+        let targets_text = std::str::from_utf8(&raw_output).map_err(|error| {
+            Self::off_target_invalid(format!("CRISPRitz targets output is not UTF-8: {error}"))
+        })?;
+        let hits = Self::parse_crispritz_targets(
+            targets_text,
+            request.pam_length,
+            request.pam_side,
+            &guide_ids_by_spacer,
+            request.max_hits,
+        )?;
+        let request_sha256 =
+            sha256_prefixed_str(&canonical_json_string(&request).map_err(|error| {
+                Self::off_target_invalid(format!("Could not serialize off-target request: {error}"))
+            })?);
+        let guide_set_sha256 =
+            sha256_prefixed_str(&canonical_json_string(&guide_set).map_err(|error| {
+                Self::off_target_invalid(format!("Could not serialize guide set: {error}"))
+            })?);
+        let excerpt =
+            |bytes: &[u8]| String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]).to_string();
+        let report = GuideOffTargetReport {
+            schema: "gentle.guide_off_target_report.v1".to_string(),
+            report_id: request.report_id.clone(),
+            guide_set_id: request.guide_set_id.clone(),
+            generated_at_unix_ms: Self::now_unix_ms(),
+            request_sha256,
+            guide_set_sha256,
+            status: "search_complete".to_string(),
+            reference_id: request.reference_id.clone(),
+            reference_path: request.reference_path.clone(),
+            reference_kind: request.reference_kind,
+            reference_validation,
+            reference_manifest_path: manifest_path,
+            reference_manifest_sha256: manifest_hash,
+            nuclease: request.nuclease.clone(),
+            pam_pattern: request.pam_pattern.clone(),
+            pam_length: request.pam_length,
+            pam_side: request.pam_side,
+            max_mismatches: request.max_mismatches,
+            max_dna_bulges: request.max_dna_bulges,
+            max_rna_bulges: request.max_rna_bulges,
+            coordinate_semantics: "Raw CRISPRitz Position and Cluster Position values; no GENtle coordinate conversion applied".to_string(),
+            tool: GuideOffTargetToolProvenance {
+                executable_path: executable.to_string_lossy().to_string(),
+                executable_sha256,
+                version_output,
+                arguments,
+                guide_input_sha256: sha256_prefixed_str(&guides_text),
+                pam_input_sha256: sha256_prefixed_str(&pam_text),
+                raw_output_sha256: sha256_prefixed_bytes(&raw_output),
+                stdout_sha256: sha256_prefixed_bytes(&output.stdout),
+                stderr_sha256: sha256_prefixed_bytes(&output.stderr),
+                stdout_excerpt: excerpt(&output.stdout),
+                stderr_excerpt: excerpt(&output.stderr),
+            },
+            hits,
+            warnings: vec![
+                "A completed computational search is evidence, not specificity confirmation.".to_string(),
+                "Patient- and population-specific variants and experimental activity are not assessed by this report.".to_string(),
+            ],
+            clinical_use: false,
+            ordering_ready: false,
+        };
+        let hit_count = report.hits.len();
+        let mut store = self.read_guide_design_store();
+        store
+            .off_target_reports
+            .insert(report.report_id.clone(), report.clone());
+        store
+            .latest_off_target_report_by_guide_set
+            .insert(report.guide_set_id.clone(), report.report_id.clone());
+        Self::append_guide_design_audit(
+            &mut store,
+            "RunGuideOffTargetSearch",
+            &report.guide_set_id,
+            json!({
+                "report_id": report.report_id,
+                "hit_count": hit_count,
+                "request_sha256": report.request_sha256
+            }),
+        );
+        self.write_guide_design_store(store)?;
+        result.messages.push(format!(
+            "Stored CRISPRitz off-target report '{}' with {} hit(s)",
+            request.report_id, hit_count
+        ));
+        result.warnings.extend(report.warnings.clone());
+        result.guide_off_target_report = Some(Box::new(report));
         Ok(())
     }
 }

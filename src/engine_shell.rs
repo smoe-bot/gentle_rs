@@ -74,7 +74,8 @@ use crate::{
         GeneSetResolutionReviewStatus, GeneTranscriptAssayRoutineRequest, GenomeAnchorSide,
         GenomeAnnotationScope, GenomeGeneExtractMode, GenomeTrackSource, GenomeTrackSubscription,
         GenomicMotifEvidenceInterval, GenomicMotifEvidenceRequest, GenomicMotifEvidenceTarget,
-        GentleEngine, GuideCandidate, GuideOligoExportFormat, GuideOligoPlateFormat,
+        GentleEngine, GuideCandidate, GuideOffTargetSearchRequest, GuideOligoExportFormat,
+        GuideOligoPlateFormat,
         GuidePracticalFilterConfig, InlineSequenceTopology, LabAssistantInstructionsFormat,
         LineageMacroInstance, LineageMacroPortBinding, MacroInstanceStatus,
         OligoOrderFormCreateRequest, Operation, OperationProgress, OrthologAmbiguityPolicy,
@@ -2445,6 +2446,9 @@ pub enum ShellCommand {
         path: String,
         include_qc_checklist: bool,
     },
+    GuidesOffTargetRun { request_json: String },
+    GuidesOffTargetList,
+    GuidesOffTargetShow { report_id: String },
     FeaturesResolveFormula {
         seq_id: String,
         expression: String,
@@ -11280,6 +11284,13 @@ impl ShellCommand {
                     .unwrap_or("-"),
                 include_qc_checklist
             ),
+            Self::GuidesOffTargetRun { .. } => {
+                "run a provenance-bound guide off-target search".to_string()
+            }
+            Self::GuidesOffTargetList => "list guide off-target reports".to_string(),
+            Self::GuidesOffTargetShow { report_id } => {
+                format!("show guide off-target report '{}'", report_id)
+            }
             Self::FeaturesResolveFormula { seq_id, expression } => format!(
                 "resolve feature-coordinate formula on '{}' ({})",
                 seq_id, expression
@@ -14336,6 +14347,7 @@ impl ShellCommand {
                 | Self::GuidesOligosGenerate { .. }
                 | Self::GuidesOligosExport { .. }
                 | Self::GuidesProtocolExport { .. }
+                | Self::GuidesOffTargetRun { .. }
                 | Self::VariantAnnotatePromoterWindows { .. }
                 | Self::VariantMaterializeAllele { .. }
                 | Self::PrimersDesign { .. }
@@ -20796,6 +20808,38 @@ fn guide_oligo_export_descriptor(id: &str, description: &str) -> Value {
     })
 }
 
+fn guide_off_target_run_descriptor(id: &str, description: &str) -> Value {
+    json!({
+        "id": id,
+        "kind": "operation",
+        "mutating": "true",
+        "requires_confirmation": false,
+        "args": [
+            guide_set_arg("GUIDE_SET_ID", "persisted input guide-set id carried inside the request"),
+            guide_oligo_set_arg("REPORT_ID", true, "off-target report id carried inside the request"),
+            {"name": "REFERENCE_PATH", "required": true, "subject_kind": "other", "detail": "CRISPRitz FASTA or index directory carried inside the request"}
+        ],
+        "reads": [
+            {"fact": "guide_set.exists", "subject": {"arg": "GUIDE_SET_ID"}}
+        ],
+        "effects": [
+            {
+                "fact": "guide_off_target_report.exists",
+                "subject": {"arg": "REPORT_ID"},
+                "effect_kind": "must_on_success"
+            }
+        ],
+        "precondition_expr": {
+            "all": [
+                {"fact": "guide_set.exists", "subject": {"arg": "GUIDE_SET_ID"}}
+            ]
+        },
+        "description": description,
+        "annotation_status": "fact_annotated",
+        "registry": registry_metadata_for_introspection(id)
+    })
+}
+
 fn container_arg(name: &str, detail: &str) -> Value {
     json!({
         "name": name,
@@ -26164,6 +26208,28 @@ fn annotated_introspection_capability_descriptors() -> Vec<Value> {
         guide_oligo_export_descriptor(
             "ExportGuideProtocolText",
             "Export a human-readable guide oligo protocol through the shared engine operation.",
+        ),
+        guide_off_target_run_descriptor(
+            "guides off-target-run",
+            "Run CRISPRitz and persist a complete provenance-bound off-target report.",
+        ),
+        guide_off_target_run_descriptor(
+            "RunGuideOffTargetSearch",
+            "Run a provenance-bound guide off-target search through the shared engine operation.",
+        ),
+        no_project_inspection_operation_descriptor(
+            "guides off-target-list",
+            "List persisted guide off-target reports.",
+            vec![],
+        ),
+        no_project_inspection_operation_descriptor(
+            "guides off-target-show",
+            "Inspect one persisted guide off-target report.",
+            vec![guide_oligo_set_arg(
+                "REPORT_ID",
+                true,
+                "persisted guide off-target report id",
+            )],
         ),
         json!({
             "id": "render-svg",
@@ -59445,6 +59511,51 @@ fn execute_guides_command(
                 }),
             })
         }
+        ShellCommand::GuidesOffTargetRun { request_json } => {
+            let before = engine.state().metadata.get(GUIDE_DESIGN_METADATA_KEY).cloned();
+            let raw = parse_json_payload(request_json)?;
+            let request: GuideOffTargetSearchRequest = serde_json::from_str(&raw)
+                .map_err(|e| format!("Invalid guide off-target request JSON: {e}"))?;
+            let report_id = request.report_id.clone();
+            let op_result = engine
+                .apply(Operation::RunGuideOffTargetSearch { request })
+                .map_err(|e| e.to_string())?;
+            let report = engine
+                .guide_off_target_report(&report_id)
+                .map_err(|e| e.to_string())?;
+            let after = engine.state().metadata.get(GUIDE_DESIGN_METADATA_KEY).cloned();
+            Ok(ShellRunResult {
+                state_changed: before != after,
+                output: json!({
+                    "schema": "gentle.guide_off_target_command.v1",
+                    "report": report,
+                    "result": op_result
+                }),
+            })
+        }
+        ShellCommand::GuidesOffTargetList => {
+            let reports = engine.list_guide_off_target_reports();
+            Ok(ShellRunResult {
+                state_changed: false,
+                output: json!({
+                    "schema": "gentle.guide_off_target_list.v1",
+                    "report_count": reports.len(),
+                    "reports": reports
+                }),
+            })
+        }
+        ShellCommand::GuidesOffTargetShow { report_id } => {
+            let report = engine
+                .guide_off_target_report(report_id)
+                .map_err(|e| e.to_string())?;
+            Ok(ShellRunResult {
+                state_changed: false,
+                output: json!({
+                    "schema": "gentle.guide_off_target_command.v1",
+                    "report": report
+                }),
+            })
+        }
         _ => unreachable!("non-guides command passed to guides helper"),
     }
 }
@@ -69951,6 +70062,9 @@ fn execute_shell_command_with_options_dispatch_inner(
             | ShellCommand::GuidesOligosShow { .. }
             | ShellCommand::GuidesOligosExport { .. }
             | ShellCommand::GuidesProtocolExport { .. }
+            | ShellCommand::GuidesOffTargetRun { .. }
+            | ShellCommand::GuidesOffTargetList
+            | ShellCommand::GuidesOffTargetShow { .. }
     ) {
         return execute_guides_command(engine, command);
     }
@@ -71842,7 +71956,10 @@ fn execute_shell_command_with_options_inner(
         | ShellCommand::GuidesOligosList { .. }
         | ShellCommand::GuidesOligosShow { .. }
         | ShellCommand::GuidesOligosExport { .. }
-        | ShellCommand::GuidesProtocolExport { .. } => execute_guides_command(engine, command)?,
+        | ShellCommand::GuidesProtocolExport { .. }
+        | ShellCommand::GuidesOffTargetRun { .. }
+        | ShellCommand::GuidesOffTargetList
+        | ShellCommand::GuidesOffTargetShow { .. } => execute_guides_command(engine, command)?,
         ShellCommand::PrimersSeedFromFeature { .. }
         | ShellCommand::PrimersSeedFromSplicing { .. }
         | ShellCommand::PrimersSeedQpcrFromFeature { .. }
