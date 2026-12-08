@@ -13,7 +13,7 @@ use crate::{
 };
 use deno_core::*;
 use gentle_protocol::{EngineError, ErrorCode};
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeOwned};
 use std::borrow::Cow;
 
 #[derive(Debug)]
@@ -78,6 +78,130 @@ fn empty_to_none(value: &str) -> Option<&str> {
     }
 }
 
+const JS_MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+
+/// Adapter-only JSON bridge for values containing Rust integers wider than
+/// serde_v8 supports directly.
+///
+/// GENtle persists millisecond timestamps as `u128`, even though current
+/// values fit comfortably in a JavaScript number.  Serializing through
+/// `serde_json::Value` narrows those in-range values before serde_v8 sees
+/// them.  The recursive guard refuses integers JavaScript cannot represent
+/// exactly instead of silently rounding them.
+#[derive(Debug, Clone)]
+struct JsSafeJson<T>(T);
+
+impl<T> JsSafeJson<T> {
+    fn into_inner(self) -> T {
+        self.0
+    }
+}
+
+impl<T> From<T> for JsSafeJson<T> {
+    fn from(value: T) -> Self {
+        Self(value)
+    }
+}
+
+impl<T> std::ops::Deref for JsSafeJson<T> {
+    type Target = T;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+fn validate_js_safe_json_integers(value: &serde_json::Value, path: &str) -> Result<(), String> {
+    match value {
+        serde_json::Value::Number(number) => {
+            let unsafe_integer = if let Some(value) = number.as_u64() {
+                value > JS_MAX_SAFE_INTEGER
+            } else if let Some(value) = number.as_i64() {
+                value.unsigned_abs() > JS_MAX_SAFE_INTEGER
+            } else if let Some(value) = number.as_f64() {
+                value.is_finite()
+                    && value.fract() == 0.0
+                    && value.abs() > JS_MAX_SAFE_INTEGER as f64
+            } else {
+                false
+            };
+            if unsafe_integer {
+                return Err(format!(
+                    "integer at {path} exceeds JavaScript Number.MAX_SAFE_INTEGER"
+                ));
+            }
+        }
+        serde_json::Value::Array(values) => {
+            for (index, value) in values.iter().enumerate() {
+                validate_js_safe_json_integers(value, &format!("{path}[{index}]"))?;
+            }
+        }
+        serde_json::Value::Object(values) => {
+            for (key, value) in values {
+                validate_js_safe_json_integers(value, &format!("{path}.{key}"))?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn normalize_js_safe_integral_numbers(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Number(number) => {
+            if number.as_u64().is_none()
+                && number.as_i64().is_none()
+                && let Some(value) = number.as_f64()
+                && value.is_finite()
+                && value.fract() == 0.0
+                && value.abs() <= JS_MAX_SAFE_INTEGER as f64
+            {
+                *number = if value.is_sign_negative() {
+                    serde_json::Number::from(value as i64)
+                } else {
+                    serde_json::Number::from(value as u64)
+                };
+            }
+        }
+        serde_json::Value::Array(values) => {
+            for value in values {
+                normalize_js_safe_integral_numbers(value);
+            }
+        }
+        serde_json::Value::Object(values) => {
+            for value in values.values_mut() {
+                normalize_js_safe_integral_numbers(value);
+            }
+        }
+        _ => {}
+    }
+}
+
+impl<T: Serialize> Serialize for JsSafeJson<T> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let value = serde_json::to_value(&self.0).map_err(serde::ser::Error::custom)?;
+        validate_js_safe_json_integers(&value, "$").map_err(serde::ser::Error::custom)?;
+        value.serialize(serializer)
+    }
+}
+
+impl<'de, T: DeserializeOwned> Deserialize<'de> for JsSafeJson<T> {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let mut value = serde_json::Value::deserialize(deserializer)?;
+        validate_js_safe_json_integers(&value, "$").map_err(serde::de::Error::custom)?;
+        normalize_js_safe_integral_numbers(&mut value);
+        serde_json::from_value(value)
+            .map(Self)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
 fn compose_blast_request_override(
     max_hits: u32,
     task: &str,
@@ -106,14 +230,14 @@ fn compose_blast_request_override(
 
 #[derive(Serialize)]
 struct OperationApplyResponse {
-    state: ProjectState,
-    result: crate::engine::OpResult,
+    state: JsSafeJson<ProjectState>,
+    result: JsSafeJson<crate::engine::OpResult>,
 }
 
 #[derive(Serialize)]
 struct WorkflowApplyResponse {
-    state: ProjectState,
-    results: Vec<crate::engine::OpResult>,
+    state: JsSafeJson<ProjectState>,
+    results: JsSafeJson<Vec<crate::engine::OpResult>>,
 }
 
 #[derive(Serialize)]
@@ -121,11 +245,11 @@ struct GenomePreparedResponse {
     prepared: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct ShellUtilityApplyResponse {
-    state: ProjectState,
+    state: JsSafeJson<ProjectState>,
     state_changed: bool,
-    output: serde_json::Value,
+    output: JsSafeJson<serde_json::Value>,
 }
 
 fn sync_report_from_shell_output(
@@ -195,9 +319,9 @@ fn import_pool_impl(
     let run = execute_shell_command(&mut engine, &command)
         .map_err(|e| deno_core::anyhow::anyhow!("import-pool failed: {e}"))?;
     Ok(ShellUtilityApplyResponse {
-        state: engine.state().clone(),
+        state: engine.state().clone().into(),
         state_changed: run.state_changed,
-        output: run.output,
+        output: run.output.into(),
     })
 }
 
@@ -316,9 +440,9 @@ fn run_construct_reasoning_inspection_action_impl(
         deno_core::anyhow::anyhow!("construct-reasoning run-inspection-action failed: {e}")
     })?;
     Ok(ShellUtilityApplyResponse {
-        state: engine.state().clone(),
+        state: engine.state().clone().into(),
         state_changed: run.state_changed,
-        output: run.output,
+        output: run.output.into(),
     })
 }
 
@@ -352,9 +476,9 @@ fn set_construct_reasoning_annotation_status_impl(
         deno_core::anyhow::anyhow!("construct-reasoning set-annotation-status failed: {e}")
     })?;
     Ok(ShellUtilityApplyResponse {
-        state: engine.state().clone(),
+        state: engine.state().clone().into(),
         state_changed: run.state_changed,
-        output: run.output,
+        output: run.output.into(),
     })
 }
 
@@ -372,9 +496,9 @@ fn write_back_construct_reasoning_annotation_impl(
         deno_core::anyhow::anyhow!("construct-reasoning write-annotation failed: {e}")
     })?;
     Ok(ShellUtilityApplyResponse {
-        state: engine.state().clone(),
+        state: engine.state().clone().into(),
         state_changed: run.state_changed,
-        output: run.output,
+        output: run.output.into(),
     })
 }
 
@@ -410,9 +534,9 @@ fn ask_agent_system_impl(
     let run = execute_shell_command(&mut engine, &command)
         .map_err(|e| deno_core::anyhow::anyhow!("agents ask failed: {e}"))?;
     Ok(ShellUtilityApplyResponse {
-        state: engine.state().clone(),
+        state: engine.state().clone().into(),
         state_changed: run.state_changed,
-        output: run.output,
+        output: run.output.into(),
     })
 }
 
@@ -462,9 +586,9 @@ fn execute_agent_plan_impl(
     let run = execute_shell_command(&mut engine, &command)
         .map_err(|e| deno_core::anyhow::anyhow!("agents execute-plan failed: {e}"))?;
     Ok(ShellUtilityApplyResponse {
-        state: engine.state().clone(),
+        state: engine.state().clone().into(),
         state_changed: run.state_changed,
-        output: run.output,
+        output: run.output.into(),
     })
 }
 
@@ -532,11 +656,11 @@ fn sync_jaspar_resource(
 #[op2]
 #[serde]
 fn import_pool(
-    #[serde] state: ProjectState,
+    #[serde] state: JsSafeJson<ProjectState>,
     #[string] input: &str,
     #[string] prefix: &str,
 ) -> Result<ShellUtilityApplyResponse, JsAnyhow> {
-    import_pool_impl(state, input, prefix)
+    import_pool_impl(state.into_inner(), input, prefix)
 }
 
 #[op2]
@@ -548,14 +672,20 @@ fn write_gb(#[serde] seq: DNAsequence, #[string] path: &str) -> Result<(), JsAny
 
 #[op2]
 #[serde]
-fn load_project(#[string] path: &str) -> Result<ProjectState, JsAnyhow> {
+fn load_project(#[string] path: &str) -> Result<JsSafeJson<ProjectState>, JsAnyhow> {
     let state = ProjectState::load_from_path(path).map_err(JsAnyhow::from)?;
-    Ok(state)
+    Ok(state.into())
 }
 
 #[op2]
-fn save_project(#[serde] state: ProjectState, #[string] path: &str) -> Result<(), JsAnyhow> {
-    state.save_to_path(path).map_err(JsAnyhow::from)?;
+fn save_project(
+    #[serde] state: JsSafeJson<ProjectState>,
+    #[string] path: &str,
+) -> Result<(), JsAnyhow> {
+    state
+        .into_inner()
+        .save_to_path(path)
+        .map_err(JsAnyhow::from)?;
     Ok(())
 }
 
@@ -567,8 +697,8 @@ fn capabilities() -> Result<crate::engine::Capabilities, JsAnyhow> {
 
 #[op2]
 #[serde]
-fn state_summary(#[serde] state: ProjectState) -> Result<EngineStateSummary, JsAnyhow> {
-    let engine = GentleEngine::from_state(state);
+fn state_summary(#[serde] state: JsSafeJson<ProjectState>) -> Result<EngineStateSummary, JsAnyhow> {
+    let engine = GentleEngine::from_state(state.into_inner());
     Ok(engine.summarize_state())
 }
 
@@ -678,51 +808,51 @@ fn list_ensembl_installable_genomes(
 #[op2]
 #[serde]
 fn primers_preflight(
-    #[serde] state: ProjectState,
+    #[serde] state: JsSafeJson<ProjectState>,
     #[string] backend: &str,
     #[string] primer3_executable: &str,
 ) -> Result<serde_json::Value, JsAnyhow> {
-    primers_preflight_impl(state, backend, primer3_executable)
+    primers_preflight_impl(state.into_inner(), backend, primer3_executable)
 }
 
 #[op2]
 #[serde]
 fn protein_expression_handoff(
-    #[serde] state: ProjectState,
+    #[serde] state: JsSafeJson<ProjectState>,
     #[string] options_json: &str,
 ) -> Result<serde_json::Value, JsAnyhow> {
-    protein_expression_handoff_impl(state, options_json)
+    protein_expression_handoff_impl(state.into_inner(), options_json)
 }
 
 #[op2]
 #[serde]
 fn list_construct_reasoning_graphs(
-    #[serde] state: ProjectState,
+    #[serde] state: JsSafeJson<ProjectState>,
     #[string] seq_id: &str,
 ) -> Result<serde_json::Value, JsAnyhow> {
-    list_construct_reasoning_graphs_impl(state, seq_id)
+    list_construct_reasoning_graphs_impl(state.into_inner(), seq_id)
 }
 
 #[op2]
 #[serde]
 fn show_construct_reasoning_graph(
-    #[serde] state: ProjectState,
+    #[serde] state: JsSafeJson<ProjectState>,
     #[string] graph_id: &str,
 ) -> Result<serde_json::Value, JsAnyhow> {
-    show_construct_reasoning_graph_impl(state, graph_id)
+    show_construct_reasoning_graph_impl(state.into_inner(), graph_id)
 }
 
 #[op2]
 #[serde]
 fn list_construct_reasoning_inspection_actions(
-    #[serde] state: ProjectState,
+    #[serde] state: JsSafeJson<ProjectState>,
     #[string] graph_id: &str,
     #[string] fact_id: &str,
     #[string] annotation_id: &str,
     #[string] summary_id: &str,
 ) -> Result<serde_json::Value, JsAnyhow> {
     list_construct_reasoning_inspection_actions_impl(
-        state,
+        state.into_inner(),
         graph_id,
         fact_id,
         annotation_id,
@@ -733,7 +863,7 @@ fn list_construct_reasoning_inspection_actions(
 #[op2]
 #[serde]
 fn run_construct_reasoning_inspection_action(
-    #[serde] state: ProjectState,
+    #[serde] state: JsSafeJson<ProjectState>,
     #[string] graph_id: &str,
     #[string] action_id: &str,
     word_size: u32,
@@ -744,7 +874,7 @@ fn run_construct_reasoning_inspection_action(
     #[string] render_svg_path: &str,
 ) -> Result<ShellUtilityApplyResponse, JsAnyhow> {
     run_construct_reasoning_inspection_action_impl(
-        state,
+        state.into_inner(),
         graph_id,
         action_id,
         if word_size == 0 {
@@ -763,22 +893,27 @@ fn run_construct_reasoning_inspection_action(
 #[op2]
 #[serde]
 fn set_construct_reasoning_annotation_status(
-    #[serde] state: ProjectState,
+    #[serde] state: JsSafeJson<ProjectState>,
     #[string] graph_id: &str,
     #[string] annotation_id: &str,
     #[string] editable_status: &str,
 ) -> Result<ShellUtilityApplyResponse, JsAnyhow> {
-    set_construct_reasoning_annotation_status_impl(state, graph_id, annotation_id, editable_status)
+    set_construct_reasoning_annotation_status_impl(
+        state.into_inner(),
+        graph_id,
+        annotation_id,
+        editable_status,
+    )
 }
 
 #[op2]
 #[serde]
 fn write_back_construct_reasoning_annotation(
-    #[serde] state: ProjectState,
+    #[serde] state: JsSafeJson<ProjectState>,
     #[string] graph_id: &str,
     #[string] annotation_id: &str,
 ) -> Result<ShellUtilityApplyResponse, JsAnyhow> {
-    write_back_construct_reasoning_annotation_impl(state, graph_id, annotation_id)
+    write_back_construct_reasoning_annotation_impl(state.into_inner(), graph_id, annotation_id)
 }
 
 #[op2]
@@ -790,7 +925,7 @@ fn list_agent_systems(#[string] catalog_path: &str) -> Result<serde_json::Value,
 #[op2]
 #[serde]
 fn ask_agent_system(
-    #[serde] state: Option<ProjectState>,
+    #[serde] state: Option<JsSafeJson<ProjectState>>,
     #[string] system_id: &str,
     #[string] prompt: &str,
     #[string] catalog_path: &str,
@@ -800,7 +935,7 @@ fn ask_agent_system(
     include_state_summary: bool,
 ) -> Result<ShellUtilityApplyResponse, JsAnyhow> {
     ask_agent_system_impl(
-        state.unwrap_or_default(),
+        state.map(JsSafeJson::into_inner).unwrap_or_default(),
         system_id,
         prompt,
         catalog_path,
@@ -814,7 +949,7 @@ fn ask_agent_system(
 #[op2]
 #[serde]
 fn plan_agent_system(
-    #[serde] state: Option<ProjectState>,
+    #[serde] state: Option<JsSafeJson<ProjectState>>,
     #[string] system_id: &str,
     #[string] prompt: &str,
     #[string] catalog_path: &str,
@@ -823,7 +958,7 @@ fn plan_agent_system(
     allow_mutating_candidates: bool,
 ) -> Result<serde_json::Value, JsAnyhow> {
     plan_agent_system_impl(
-        state.unwrap_or_default(),
+        state.map(JsSafeJson::into_inner).unwrap_or_default(),
         system_id,
         prompt,
         catalog_path,
@@ -836,12 +971,17 @@ fn plan_agent_system(
 #[op2]
 #[serde]
 fn execute_agent_plan(
-    #[serde] state: Option<ProjectState>,
+    #[serde] state: Option<JsSafeJson<ProjectState>>,
     #[string] plan_input: &str,
     #[string] candidate_id: &str,
     confirm: bool,
 ) -> Result<ShellUtilityApplyResponse, JsAnyhow> {
-    execute_agent_plan_impl(state.unwrap_or_default(), plan_input, candidate_id, confirm)
+    execute_agent_plan_impl(
+        state.map(JsSafeJson::into_inner).unwrap_or_default(),
+        plan_input,
+        candidate_id,
+        confirm,
+    )
 }
 
 #[op2]
@@ -922,12 +1062,12 @@ fn blast_helper_genome(
 #[op2]
 #[serde]
 fn apply_operation(
-    #[serde] mut state: ProjectState,
+    #[serde] state: JsSafeJson<ProjectState>,
     #[string] metadata_json: &str,
     #[string] op_json: &str,
 ) -> Result<OperationApplyResponse, JsAnyhow> {
-    state.metadata =
-        serde_json::from_str(metadata_json).map_err(deno_core::anyhow::Error::from)?;
+    let mut state = state.into_inner();
+    state.metadata = serde_json::from_str(metadata_json).map_err(deno_core::anyhow::Error::from)?;
     apply_operation_impl(state, op_json)
 }
 
@@ -939,37 +1079,38 @@ fn apply_operation_impl(
     let mut engine = GentleEngine::from_state_for(state, LifecycleRequest::Operation(&op));
     let result = engine.apply(op).map_err(JsAnyhow::from)?;
     Ok(OperationApplyResponse {
-        state: engine.state().clone(),
-        result,
+        state: engine.state().clone().into(),
+        result: result.into(),
     })
 }
 
 #[op2]
 #[serde]
 fn apply_workflow(
-    #[serde] state: ProjectState,
+    #[serde] state: JsSafeJson<ProjectState>,
     #[string] workflow_json: &str,
 ) -> Result<WorkflowApplyResponse, JsAnyhow> {
     let workflow: Workflow =
         serde_json::from_str(workflow_json).map_err(deno_core::anyhow::Error::from)?;
-    let mut engine = GentleEngine::from_state_for(state, LifecycleRequest::Workflow(&workflow));
+    let mut engine =
+        GentleEngine::from_state_for(state.into_inner(), LifecycleRequest::Workflow(&workflow));
     let results = engine.apply_workflow(workflow).map_err(JsAnyhow::from)?;
     Ok(WorkflowApplyResponse {
-        state: engine.state().clone(),
-        results,
+        state: engine.state().clone().into(),
+        results: results.into(),
     })
 }
 
 #[op2]
 #[serde]
 fn inspect_feature_expert(
-    #[serde] state: ProjectState,
+    #[serde] state: JsSafeJson<ProjectState>,
     #[string] seq_id: &str,
     #[string] target_json: &str,
 ) -> Result<serde_json::Value, JsAnyhow> {
     let target: FeatureExpertTarget =
         serde_json::from_str(target_json).map_err(deno_core::anyhow::Error::from)?;
-    let engine = GentleEngine::from_state(state);
+    let engine = GentleEngine::from_state(state.into_inner());
     let view = engine
         .inspect_feature_expert(seq_id, &target)
         .map_err(JsAnyhow::from)?;
@@ -1526,6 +1667,51 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
+    fn js_safe_json_transcodes_in_range_u128_without_changing_value() {
+        #[derive(Serialize)]
+        struct Timestamp {
+            generated_at_unix_ms: u128,
+        }
+
+        let value = serde_json::to_value(JsSafeJson::from(Timestamp {
+            generated_at_unix_ms: 1_796_730_000_000,
+        }))
+        .unwrap();
+        assert_eq!(
+            value["generated_at_unix_ms"],
+            serde_json::json!(1_796_730_000_000u64)
+        );
+    }
+
+    #[test]
+    fn js_safe_json_restores_safe_integral_javascript_numbers_for_u128_fields() {
+        #[derive(Deserialize)]
+        struct Timestamp {
+            generated_at_unix_ms: u128,
+        }
+
+        let bridged: JsSafeJson<Timestamp> = serde_json::from_value(serde_json::json!({
+            "generated_at_unix_ms": 1_796_730_000_000.0,
+        }))
+        .unwrap();
+        assert_eq!(bridged.generated_at_unix_ms, 1_796_730_000_000);
+    }
+
+    #[test]
+    fn js_safe_json_rejects_integer_above_javascript_safe_range() {
+        let unsafe_value = serde_json::json!({
+            "generated_at_unix_ms": JS_MAX_SAFE_INTEGER + 1,
+        });
+        let error = serde_json::to_value(JsSafeJson::from(unsafe_value)).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("exceeds JavaScript Number.MAX_SAFE_INTEGER"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
     fn js_protein_expression_handoff_matches_shell_oracle_without_state_or_file_changes() {
         use crate::test_support::protein_expression as fixture;
         let temp = tempdir().unwrap();
@@ -1953,7 +2139,9 @@ mod tests {
     fn alignment_adapter_parity_js_vm() {
         let dir = tempdir().unwrap();
         let project = dir.path().join("alignment project.json");
-        ProjectState::default().save_to_path(project.to_str().unwrap()).unwrap();
+        ProjectState::default()
+            .save_to_path(project.to_str().unwrap())
+            .unwrap();
         JavaScriptInterface::new().run_checked(format!(
             r#"{oracle}
             const state = load_project({path}), before = load_project({path});
@@ -2039,11 +2227,27 @@ mod tests {
             std::fs::remove_file(&source.path).unwrap();
         }
         let op = Operation::InspectObservedTranscriptStructuresFromSam {
-            path: binding.report_path.clone(), expected_result: Some(Box::new(binding)),
-            table: "query_structures.tsv".into(), rows: 1, verify_artifacts: true,
+            path: binding.report_path.clone(),
+            expected_result: Some(Box::new(binding)),
+            table: "query_structures.tsv".into(),
+            rows: 1,
+            verify_artifacts: true,
         };
-        let response = apply_operation_impl(response.state, &serde_json::to_string(&op).unwrap()).unwrap();
-        assert_eq!(response.result.observed_sam_inspection.unwrap().rows.len(), 1);
+        let response = apply_operation_impl(
+            response.state.into_inner(),
+            &serde_json::to_string(&op).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            response
+                .result
+                .observed_sam_inspection
+                .as_ref()
+                .unwrap()
+                .rows
+                .len(),
+            1
+        );
         assert_eq!(serde_json::to_value(&response.state).unwrap(), before);
     }
 
@@ -2196,11 +2400,14 @@ mod tests {
             summary_id: "unknown".into(),
         };
         assert!(
-            apply_operation_impl(result.state, &serde_json::to_string(&show).unwrap())
-                .err()
-                .unwrap()
-                .to_string()
-                .contains("Unknown panel multi-reference summary")
+            apply_operation_impl(
+                result.state.into_inner(),
+                &serde_json::to_string(&show).unwrap(),
+            )
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("Unknown panel multi-reference summary")
         );
     }
 
@@ -2369,7 +2576,7 @@ mod tests {
         .expect("shell import pool");
 
         assert_eq!(wrapper.state_changed, shell_run.state_changed);
-        assert_eq!(wrapper.output, shell_run.output);
+        assert_eq!(wrapper.output.into_inner(), shell_run.output);
         assert_eq!(
             wrapper
                 .state
@@ -2489,17 +2696,26 @@ mod tests {
                     "rationale": "test shell execution",
                     "kind": "shell",
                     "mutating": true,
-                    "requires_confirmation": false,
+                    "requires_confirmation": true,
                     "execution_mode": "auto",
                     "shell_command": "set-param max_fragments_per_container 123"
                 }
             ]
         });
-        let out = execute_agent_plan_impl(
+        let refusal = execute_agent_plan_impl(
             ProjectState::default(),
             &plan.to_string(),
             "candidate-1",
             false,
+        )
+        .unwrap_err();
+        assert!(refusal.to_string().contains("requires explicit --confirm"));
+
+        let out = execute_agent_plan_impl(
+            ProjectState::default(),
+            &plan.to_string(),
+            "candidate-1",
+            true,
         )
         .expect("execute agent plan");
         assert!(out.state_changed);
@@ -2943,7 +3159,7 @@ mod tests {
             wrapper_run.output["compute_parameters"]["span_end_0based"],
             wrapper_run.output["dotplot"]["span_end_0based"]
         );
-        let stored = GentleEngine::from_state(wrapper_run.state.clone())
+        let stored = GentleEngine::from_state(wrapper_run.state.clone().into_inner())
             .list_dotplot_views(Some("construct_reasoning_js_inspection"));
         assert!(
             stored
@@ -3020,7 +3236,7 @@ mod tests {
 
         assert_eq!(wrapper.state_changed, shell_run.state_changed);
         assert_eq!(
-            normalize_construct_reasoning_status_output(wrapper.output),
+            normalize_construct_reasoning_status_output(wrapper.output.into_inner()),
             normalize_construct_reasoning_status_output(shell_run.output)
         );
     }
@@ -3087,7 +3303,7 @@ mod tests {
 
         assert_eq!(wrapper.state_changed, shell_run.state_changed);
         assert_eq!(
-            normalize_construct_reasoning_status_output(wrapper.output),
+            normalize_construct_reasoning_status_output(wrapper.output.into_inner()),
             normalize_construct_reasoning_status_output(shell_run.output)
         );
     }
