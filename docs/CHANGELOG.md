@@ -1,5 +1,14 @@
 # GENtle Changelog
 
+## 2026-12-17 - Fit Molecular Diagrams To Their Own Window
+
+- Derive workflow and mechanism panel heights from the Molecular Workflow
+  window, keep the toolbar and inspector reachable at 800×600, and reserve the
+  mechanism panel when no linked illustration exists.
+- Add **Fit** and **100%** controls. Raster resolution follows zoom and
+  `pixels_per_point`, bounded by the backend texture side and an eight-million
+  pixel per-diagram budget; hit-testing remains in logical SVG coordinates.
+
 ## 2026-12-17 - Resolve Cartoon Navigation By Explicit Identity
 
 - Prefer exact event/molecule/feature/strand targets. An otherwise unlinked

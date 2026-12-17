@@ -3533,4 +3533,9 @@ and optional feature ranges carry stable identifiers. Labels, colours,
 sequence equality, screen coordinates and the most recently rendered preview
 are never navigation keys. Selection remains GUI-only and navigating never
 executes an operation, creates material, changes Undo/Redo or dirties a
-project. Missing, stale and legacy links remain visibly unavailable.
+project. Direct region identities win. An unlinked painted segment may resolve
+only through the explicit feature-to-molecule-to-event parent hierarchy and is
+shown as `Part of ...`; ambiguity is never collapsed heuristically. Each
+available generated target must have an exact renderer region, while
+unavailable targets remain inert. Missing, stale and legacy links remain
+visibly unavailable.

@@ -16,51 +16,99 @@ mod diagram;
 use diagram::{Diagram, Hit, validate_cartoon_region_contract};
 
 const OPEN_REQUEST_ID: &str = "gentle.molecular_navigation.open_request.v1";
+const MAX_DIAGRAM_TEXTURE_PIXELS: usize = 8_000_000;
 
-fn diagram_texture(ui: &Ui, slot: &'static str, svg: &str) -> Result<egui::TextureHandle, String> {
+#[derive(Clone)]
+struct DiagramTexture {
+    handle: egui::TextureHandle,
+    logical_size: Vec2,
+    raster_dimensions: [usize; 2],
+}
+
+fn bounded_raster_dimensions(
+    logical_size: Vec2,
+    requested_raster_scale: f32,
+    max_texture_side: usize,
+) -> ([usize; 2], f32) {
+    let limit = max_texture_side as f32;
+    let base_pixels = (logical_size.x * logical_size.y).max(1.0);
+    let pixel_scale = (MAX_DIAGRAM_TEXTURE_PIXELS as f32 / base_pixels).sqrt();
+    let side_scale = (limit / logical_size.x.max(logical_size.y)).max(0.01);
+    let raster_scale = requested_raster_scale
+        .max(0.1)
+        .min(pixel_scale)
+        .min(side_scale);
+    (
+        [
+            (logical_size.x * raster_scale).ceil().max(1.0) as usize,
+            (logical_size.y * raster_scale).ceil().max(1.0) as usize,
+        ],
+        raster_scale,
+    )
+}
+
+fn diagram_texture(
+    ui: &Ui,
+    slot: &'static str,
+    svg: &str,
+    requested_raster_scale: f32,
+) -> Result<DiagramTexture, String> {
     // Keep only the current raster per panel. A selection changes the drawing,
     // not the graph or report ID. Resolve text with the native preview fonts.
-    let key = ui.make_persistent_id(slot);
-    let hash = crate::digest_utils::sha256_hex_bytes(svg.as_bytes());
-    if let Some((previous, texture)) = ui
-        .ctx()
-        .data(|data| data.get_temp::<(String, egui::TextureHandle)>(key))
-        && hash == previous
-    {
-        return Ok(texture);
-    }
     let tree = crate::svg_png::parse_preview_svg(svg, &usvg::Options::default())
         .map_err(|error| error.to_string())?;
-    let size = tree.size().to_int_size();
-    let dimensions = [size.width() as usize, size.height() as usize];
-    let limit = ui.ctx().input(|input| input.max_texture_side);
-    if dimensions.iter().any(|side| *side > limit) {
-        return Err(format!(
-            "Diagram exceeds the {limit} px texture limit. Copy the SVG instead."
-        ));
+    let logical_size = Vec2::new(tree.size().width(), tree.size().height());
+    let (dimensions, raster_scale) = bounded_raster_dimensions(
+        logical_size,
+        requested_raster_scale,
+        ui.ctx().input(|input| input.max_texture_side),
+    );
+    let key = ui.make_persistent_id(slot);
+    let hash = crate::digest_utils::sha256_hex_bytes(svg.as_bytes());
+    if let Some((previous, previous_dimensions, texture)) = ui.ctx().data(|data| {
+        data.get_temp::<(String, [usize; 2], egui::TextureHandle)>(key)
+    }) && hash == previous
+        && dimensions == previous_dimensions
+    {
+        return Ok(DiagramTexture {
+            handle: texture,
+            logical_size,
+            raster_dimensions: dimensions,
+        });
     }
-    let mut pixels = tiny_skia::Pixmap::new(size.width(), size.height())
+    let mut pixels = tiny_skia::Pixmap::new(dimensions[0] as u32, dimensions[1] as u32)
         .ok_or("Cannot allocate the diagram preview")?;
-    resvg::render(&tree, tiny_skia::Transform::default(), &mut pixels.as_mut());
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(raster_scale, raster_scale),
+        &mut pixels.as_mut(),
+    );
     let image = egui::ColorImage::from_rgba_premultiplied(dimensions, pixels.data());
     let texture = ui
         .ctx()
         .load_texture(slot, image, egui::TextureOptions::LINEAR);
     ui.ctx()
-        .data_mut(|data| data.insert_temp(key, (hash, texture.clone())));
-    Ok(texture)
+        .data_mut(|data| data.insert_temp(key, (hash, dimensions, texture.clone())));
+    Ok(DiagramTexture {
+        handle: texture,
+        logical_size,
+        raster_dimensions: dimensions,
+    })
 }
 
 /// Show the same native-sized drawing in the Designer and workflow views.
 pub(crate) fn show_molecular_diagram(ui: &mut Ui, slot: &'static str, svg: &str, height: f32) {
-    match diagram_texture(ui, slot, svg) {
+    match diagram_texture(ui, slot, svg, ui.ctx().pixels_per_point()) {
         Ok(texture) => {
             egui::ScrollArea::both()
                 .id_salt(slot)
                 .max_height(height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    ui.add(egui::Image::new(&texture).fit_to_exact_size(texture.resolution_vec2()));
+                    ui.add(
+                        egui::Image::new(&texture.handle)
+                            .fit_to_exact_size(texture.logical_size),
+                    );
                 });
         }
         Err(message) => {
@@ -136,6 +184,7 @@ pub(crate) struct MolecularNavigationUiState {
     pub(super) linked_rows: BTreeSet<String>,
     menu: Option<(Diagram, Hit)>,
     zoom: Option<f32>,
+    fit: bool,
     center_workflow: bool,
     center_cartoon: bool,
     reveal: Option<Diagram>,
@@ -462,15 +511,31 @@ impl GENtleApp {
                 )
                 .changed()
             {
+                nav.fit = false;
                 nav.zoom = Some(pct / 100.0);
             }
+            if ui.button("Fit").clicked() {
+                nav.fit = true;
+            }
             if ui.button("100%").clicked() {
+                nav.fit = false;
                 nav.zoom = None;
+            }
+            if nav.fit {
+                ui.small("Fit view");
             }
         });
     }
 
-    fn render_molecular_navigation_contents(&mut self, ui: &mut Ui) {
+    fn molecular_diagram_height(workflow_window_height: f32) -> f32 {
+        ((workflow_window_height - 190.0) * 0.5).clamp(150.0, 430.0)
+    }
+
+    fn render_molecular_navigation_contents(
+        &mut self,
+        ui: &mut Ui,
+        workflow_window_height: f32,
+    ) {
         if !self.molecular_navigation.chooser_candidates.is_empty() {
             ui.heading("Choose a molecular workflow match");
             ui.label("This project target belongs to more than one saved handoff. No match is chosen from labels or recency.");
@@ -587,7 +652,29 @@ impl GENtleApp {
                 }
             }
         });
-        let height = (ui.ctx().content_rect().height() * 0.29).clamp(155.0, 480.0);
+        let picks = self.molecular_navigation.current.picks.clone();
+        if !picks.is_empty() {
+            ui.separator();
+            ui.heading("Selection inspector");
+        }
+        for pick in picks {
+            if let Some(binding) = map.binding_for_workflow_node(&pick.node) {
+                ui.push_id(
+                    (&pick.node, &pick.target, format!("{:?}", pick.strand)),
+                    |ui| {
+                        if let Some(node) = graph.nodes.iter().find(|n| n.id == pick.node) {
+                            ui.strong(format!("{} · {}", node.label, node.claim_status.label()));
+                            if let Some(product) = &node.product {
+                                ui.small(product.binding_status.label());
+                            }
+                        }
+                        self.render_navigation_binding(ui, binding, &pick);
+                    },
+                );
+            }
+        }
+        let nav = &mut self.molecular_navigation;
+        let height = Self::molecular_diagram_height(workflow_window_height);
         let selected_ids = nav.current.picks.iter().map(|p| p.node.clone()).collect();
         let (workflow, boxes) =
             gentle_render::molecular_workflow::render_workflow_with_regions(graph, &selected_ids);
@@ -650,7 +737,14 @@ impl GENtleApp {
             }
             Diagram::Mechanism.show(ui, nav, &svg, &hits, height, &mut hovered);
         } else {
-            ui.small("No linked PCR illustration for this selection. Clear selection to browse the schematic.");
+            ui.heading("PCR mechanism");
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.small("No linked PCR illustration for this selection. Clear selection to browse the schematic.");
+                },
+            );
         }
         if !nav.alternatives.is_empty() {
             ui.strong("Choose a workflow link");
@@ -667,28 +761,7 @@ impl GENtleApp {
                 }
             }
         }
-        let picks = nav.current.picks.clone();
-        if !picks.is_empty() {
-            ui.separator();
-            ui.heading("Selection inspector");
-        }
         self.sync_molecular_selection(map, hovered, ui.ctx());
-        for pick in picks {
-            if let Some(binding) = map.binding_for_workflow_node(&pick.node) {
-                ui.push_id(
-                    (&pick.node, &pick.target, format!("{:?}", pick.strand)),
-                    |ui| {
-                        if let Some(node) = graph.nodes.iter().find(|n| n.id == pick.node) {
-                            ui.strong(format!("{} · {}", node.label, node.claim_status.label()));
-                            if let Some(product) = &node.product {
-                                ui.small(product.binding_status.label());
-                            }
-                        }
-                        self.render_navigation_binding(ui, binding, &pick);
-                    },
-                );
-            }
-        }
     }
 
     pub(super) fn render_molecular_navigation_dialog(&mut self, ctx: &Context) {
@@ -720,6 +793,7 @@ impl GENtleApp {
     }
 
     fn render_molecular_navigation_page_with_shortcuts(&mut self, ui: &mut Ui, allow_escape: bool) {
+        let workflow_window_height = ui.available_height();
         self.navigation_toolbar(ui, allow_escape);
         if !self.molecular_navigation.status.is_empty() {
             ui.small(&self.molecular_navigation.status);
@@ -727,7 +801,9 @@ impl GENtleApp {
         egui::ScrollArea::vertical()
             .id_salt("molecular_navigation_page")
             .auto_shrink([false, false])
-            .show(ui, |ui| self.render_molecular_navigation_contents(ui));
+            .show(ui, |ui| {
+                self.render_molecular_navigation_contents(ui, workflow_window_height)
+            });
     }
 
     pub(super) fn follow_molecular_lineage_row(&mut self, row: &super::LineageRow) {
@@ -1028,6 +1104,19 @@ mod tests {
             .visual_bounding_rect()
     }
 
+    fn text_rect(output: &egui::FullOutput, text: &str) -> egui::Rect {
+        output
+            .shapes
+            .iter()
+            .find_map(|item| match &item.shape {
+                egui::Shape::Text(label) if label.galley.text() == text => {
+                    Some(label.visual_bounding_rect())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing text '{text}'"))
+    }
+
     fn key_event(key: egui::Key) -> egui::Event {
         egui::Event::Key {
             key,
@@ -1036,6 +1125,49 @@ mod tests {
             repeat: false,
             modifiers: egui::Modifiers::NONE,
         }
+    }
+
+    #[test]
+    fn raster_resolution_tracks_scale_one_and_two_with_texture_and_memory_caps() {
+        let logical = Vec2::new(100.0, 50.0);
+        assert_eq!(bounded_raster_dimensions(logical, 1.0, 4096).0, [100, 50]);
+        assert_eq!(bounded_raster_dimensions(logical, 2.0, 4096).0, [200, 100]);
+
+        let (large, scale) =
+            bounded_raster_dimensions(Vec2::new(10_000.0, 5_000.0), 4.0, 4096);
+        assert!(large[0] <= 4096 && large[1] <= 4096);
+        assert!(large[0] * large[1] <= MAX_DIAGRAM_TEXTURE_PIXELS + large[0] + large[1]);
+        assert!(scale < 1.0);
+    }
+
+    #[test]
+    fn diagram_height_uses_workflow_window_height_and_keeps_small_windows_scrollable() {
+        assert_eq!(GENtleApp::molecular_diagram_height(360.0), 150.0);
+        assert_eq!(GENtleApp::molecular_diagram_height(600.0), 205.0);
+        assert_eq!(GENtleApp::molecular_diagram_height(1_200.0), 430.0);
+    }
+
+    #[test]
+    fn small_window_keeps_navigation_and_inspector_reachable_without_mechanism_layout_jump() {
+        let (mut app, _) = workflow_app();
+        let ctx = Context::default();
+        let small = Vec2::new(800.0, 600.0);
+        let _ = paint(&ctx, &mut app, small, vec![]);
+        let (linked, _) = paint(&ctx, &mut app, small, vec![]);
+        let linked_inspector = text_rect(&linked, "Selection inspector");
+        assert!(linked_inspector.top() < small.y);
+        assert!(text_rect(&linked, "Back").top() < 80.0);
+        assert!(text_rect(&linked, "Clear selection").top() < 80.0);
+
+        app.molecular_navigation
+            .select(Pick::node("product.destination_vector"), false);
+        let (missing, _) = paint(&ctx, &mut app, small, vec![]);
+        let missing_inspector = text_rect(&missing, "Selection inspector");
+        assert!(missing_inspector.top() < small.y);
+        assert!(
+            (linked_inspector.top() - missing_inspector.top()).abs() < 8.0,
+            "mechanism availability moved inspector: {linked_inspector:?} -> {missing_inspector:?}"
+        );
     }
 
     #[test]
@@ -1226,7 +1358,7 @@ mod tests {
         let spec = gentle_render::protocol_cartoon::protocol_cartoon_spec_for_kind(
             &gentle_protocol::ProtocolCartoonKind::PcrAssayPairWithTail,
         );
-        let (_, regions) = render_cartoon_with_regions(&spec, &[]);
+        let (cartoon_svg, regions) = render_cartoon_with_regions(&spec, &[]);
         let site = regions
             .iter()
             .find(|region| {
@@ -1250,16 +1382,21 @@ mod tests {
         );
 
         let ctx = Context::default();
+        ctx.set_pixels_per_point(2.0);
         let size = Vec2::new(1550.0, 1300.0);
         let (_, uploads) = paint(&ctx, &mut app, size, vec![]);
         let (frame, _) = paint(&ctx, &mut app, size, vec![]);
         let (id, raster) = &uploads[1];
         let image = image_rect(&frame, *id);
+        let tree = crate::svg_png::parse_preview_svg(&cartoon_svg, &usvg::Options::default())
+            .unwrap();
+        let logical = Vec2::new(tree.size().width(), tree.size().height());
+        assert!(raster.width() as f32 > image.width());
         let [x, y, w, h] = site.bounds;
         let pos = image.min
             + Vec2::new(
-                (x + 0.5 * w) * image.width() / raster.width() as f32,
-                (y + 0.5 * h) * image.height() / raster.height() as f32,
+                (x + 0.5 * w) * image.width() / logical.x,
+                (y + 0.5 * h) * image.height() / logical.y,
             );
         let button = |pressed| egui::Event::PointerButton {
             pos,
@@ -1302,7 +1439,10 @@ mod tests {
         let spec = gentle_render::protocol_cartoon::protocol_cartoon_spec_for_kind(
             &gentle_protocol::ProtocolCartoonKind::PcrAssayPairWithTail,
         );
-        let (_, regions) = render_cartoon_with_regions(&spec, &[]);
+        let (cartoon_svg, regions) = render_cartoon_with_regions(&spec, &[]);
+        let tree = crate::svg_png::parse_preview_svg(&cartoon_svg, &usvg::Options::default())
+            .unwrap();
+        let logical_size = Vec2::new(tree.size().width(), tree.size().height());
         let site = regions
             .iter()
             .find(|r| {
@@ -1316,13 +1456,13 @@ mod tests {
         app.molecular_navigation.zoom = Some(1.35);
         let (_, uploads) = paint(&ctx, &mut app, size, vec![]);
         let (frame, _) = paint(&ctx, &mut app, size, vec![]);
-        let (id, raster) = &uploads[1];
+        let (id, _) = &uploads[1];
         let image = image_rect(&frame, *id);
         let [x, y, w, h] = site.bounds;
         let pos = image.min
             + Vec2::new(
-                (x + 0.5 * w) * image.width() / raster.width() as f32,
-                (y + 0.5 * h) * image.height() / raster.height() as f32,
+                (x + 0.5 * w) * image.width() / logical_size.x,
+                (y + 0.5 * h) * image.height() / logical_size.y,
             );
         let button = |pressed| egui::Event::PointerButton {
             pos,

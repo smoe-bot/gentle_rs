@@ -472,14 +472,22 @@ You can start at any of three views of the same saved handoff:
   planned operation. A missing mechanism is not filled in by analogy.
 - **PCR mechanism:** use **Clear selection** to browse the whole cartoon.
   Click a mapped primer segment to find its workflow node and highlight the
-  linked sequence in the project. The strand is part of the selection.
+  linked sequence in the project without making it the active sequence-tool
+  subject. Use **Show sequence record** when you explicitly want that project
+  selection. The strand is part of the molecular selection.
   The drawing uses **example lengths**, not coordinates on your template.
 
 Hover to preview a link without changing the selection. Shift-click in
 either diagram to compare selections, right-click to inspect a link, or
 double-click a linked region to bring the other diagram into view when
 available. Use **Diagram zoom** and scroll each diagram independently.
-**Back** and **Forward** revisit selections; **Escape** clears the selection.
+**Fit** scales each diagram into its current panel and **100%** returns to
+native logical size. Raster resolution follows display scale and Retina scale
+within bounded texture memory. **Back** and **Forward** revisit selections;
+**Escape** clears the selection only while Molecular Workflow is the active
+window and no text input or other dialog has priority. The toolbar remains
+outside the scrolling content, and the inspector remains reachable in an
+800×600 window.
 The selection inspector distinguishes project records, computed previews
 and planned steps. A schematic with no explicit link is not a project record.
 

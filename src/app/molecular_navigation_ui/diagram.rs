@@ -139,6 +139,22 @@ fn hit_at(hits: &[Hit], image: Rect, scale: Vec2, clip: Rect, point: Pos2) -> Op
         .find(|hit| hit.rect(image, scale).contains(point))
 }
 
+fn display_zoom(
+    fit: bool,
+    zoom: Option<f32>,
+    available_width: f32,
+    height: f32,
+    logical_size: Vec2,
+) -> f32 {
+    if fit {
+        ((available_width - 18.0).max(80.0) / logical_size.x)
+            .min(height / logical_size.y)
+            .clamp(0.1, 2.5)
+    } else {
+        zoom.unwrap_or(1.0)
+    }
+}
+
 impl Diagram {
     pub fn show(
         self,
@@ -153,19 +169,43 @@ impl Diagram {
             Self::Workflow => "molecular_navigation_workflow_scroll",
             Self::Mechanism => "molecular_navigation_mechanism_scroll",
         };
-        let texture = match diagram_texture(ui, slot, svg) {
+        let logical_size = match crate::svg_png::parse_preview_svg(
+            svg,
+            &usvg::Options::default(),
+        ) {
+            Ok(tree) => Vec2::new(tree.size().width(), tree.size().height()),
+            Err(error) => {
+                ui.colored_label(ui.visuals().error_fg_color, error.to_string());
+                return;
+            }
+        };
+        let display_zoom = display_zoom(
+            nav.fit,
+            nav.zoom,
+            ui.available_width(),
+            height,
+            logical_size,
+        );
+        let texture = match diagram_texture(
+            ui,
+            slot,
+            svg,
+            ui.ctx().pixels_per_point() * display_zoom,
+        ) {
             Ok(texture) => texture,
             Err(message) => {
                 ui.colored_label(ui.visuals().error_fg_color, message);
                 return;
             }
         };
-        let native = texture.resolution_vec2();
-        let size = native * nav.zoom.unwrap_or(1.0);
+        debug_assert_eq!(texture.handle.resolution(), texture.raster_dimensions);
+        let native = texture.logical_size;
+        let size = native * display_zoom;
         let mut area = egui::ScrollArea::both()
             .id_salt(slot)
             .max_height(height)
-            .auto_shrink([false, true]);
+            .min_scrolled_height(height)
+            .auto_shrink([false, false]);
         let center = match self {
             Self::Workflow => std::mem::take(&mut nav.center_workflow),
             Self::Mechanism => std::mem::take(&mut nav.center_cartoon),
@@ -185,7 +225,7 @@ impl Diagram {
         }
         let output = area.show(ui, |ui| {
             let response = ui.add(
-                egui::Image::new(&texture)
+                egui::Image::new(&texture.handle)
                     .fit_to_exact_size(size)
                     .sense(Sense::click()),
             );
@@ -378,5 +418,13 @@ mod tests {
         assert_eq!(at(10., 55.).unwrap().label, "segment");
         assert_eq!(at(10., 95.).unwrap().label, "event");
         assert!(at(-10., 55.).is_none());
+    }
+
+    #[test]
+    fn fit_and_explicit_zoom_use_logical_points_not_texture_pixels() {
+        let logical = Vec2::new(1000.0, 500.0);
+        assert_eq!(display_zoom(false, None, 600.0, 300.0, logical), 1.0);
+        assert_eq!(display_zoom(false, Some(1.75), 600.0, 300.0, logical), 1.75);
+        assert!((display_zoom(true, Some(2.0), 600.0, 300.0, logical) - 0.582).abs() < 0.001);
     }
 }
