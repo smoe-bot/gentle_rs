@@ -284,6 +284,33 @@ pub(crate) fn hosted_window_status_message(ctx: &egui::Context) -> Option<String
     })
 }
 
+/// Whether one hosted window may consume a window-level keyboard shortcut.
+///
+/// Text edits and any later middle/foreground area take precedence. The
+/// ordering comes from egui's previous completed pass, which is the same order
+/// used to route the next input event.
+pub(crate) fn hosted_window_accepts_global_shortcuts(
+    ctx: &egui::Context,
+    stable_id: egui::Id,
+) -> bool {
+    ctx.memory(|memory| {
+        if memory.focused().is_some() {
+            return false;
+        }
+        memory
+            .layer_ids()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .find(|layer| {
+                matches!(layer.order, egui::Order::Middle | egui::Order::Foreground)
+                    && memory.areas().is_visible(layer)
+                    && memory.area_rect(layer.id).is_some()
+            })
+            .is_some_and(|layer| layer.id == stable_id)
+    })
+}
+
 #[cfg(test)]
 pub(crate) fn show_legacy_layer_for_tests(
     ctx: &egui::Context,

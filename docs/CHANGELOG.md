@@ -1,5 +1,16 @@
 # GENtle Changelog
 
+## 2026-12-17 - Keep Molecular Navigation Selection Local
+
+- Let Escape clear molecular-workflow selection only when that hosted window is
+  active and no text widget or other dialog has priority.
+- Keep workflow/cartoon hover, selection, history and clearing UI-local. Linked
+  project rows now use a distinct cyan outline and do not replace the active
+  lineage or sequence-tool subject; only explicit `Show ...` actions focus a
+  project record.
+- Remove stale linked highlights when a saved handoff, workflow target or
+  sequence record disappears.
+
 ## 2026-12-17 - Inspect The PCR Cartoon From Either Direction
 
 - Select a linked strand or primer in the PCR schematic, a molecular workflow

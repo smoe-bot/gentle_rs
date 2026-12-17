@@ -133,10 +133,9 @@ pub(crate) struct MolecularNavigationUiState {
     hover: Vec<Pick>,
     pub(super) project_hover: Option<String>,
     pub(super) hovered_rows: BTreeSet<String>,
-    pub(super) selected_rows: BTreeSet<String>,
+    pub(super) linked_rows: BTreeSet<String>,
     menu: Option<(Diagram, Hit)>,
     zoom: Option<f32>,
-    sync_project: bool,
     center_workflow: bool,
     center_cartoon: bool,
     reveal: Option<Diagram>,
@@ -163,13 +162,24 @@ impl MolecularNavigationUiState {
         self.alternatives.clear();
         self.hover.clear();
         self.hovered_rows.clear();
-        self.selected_rows.clear();
+        self.linked_rows.clear();
         self.status.clear();
         self.menu = None;
-        self.sync_project = true;
         self.center_workflow = true;
         self.center_cartoon = true;
         self.reveal = None;
+    }
+
+    fn discard_stale_selection(&mut self, message: impl Into<String>) {
+        self.current.picks.clear();
+        self.chooser_candidates.clear();
+        self.alternatives.clear();
+        self.hover.clear();
+        self.hovered_rows.clear();
+        self.linked_rows.clear();
+        self.menu = None;
+        self.reveal = None;
+        self.status = message.into();
     }
 
     fn travel(&mut self, forward: bool) {
@@ -401,18 +411,17 @@ impl GENtleApp {
             nav.hovered_rows = nav.hover.iter().filter_map(row_for).collect();
             ctx.request_repaint();
         }
-        if nav.sync_project {
-            nav.sync_project = false;
-            nav.selected_rows = nav.current.picks.iter().filter_map(row_for).collect();
-            self.lineage_graph_selected_node_id = nav.current.picks.first().and_then(row_for);
-            if !nav.current.picks.is_empty() && self.lineage_graph_selected_node_id.is_none() {
-                nav.status = "No linked project row is available for this selection.".into();
-            }
+        let linked_rows = nav.current.picks.iter().filter_map(row_for).collect();
+        if nav.linked_rows != linked_rows {
+            nav.linked_rows = linked_rows;
             ctx.request_repaint();
+        }
+        if !nav.current.picks.is_empty() && nav.linked_rows.is_empty() && nav.status.is_empty() {
+            nav.status = "No linked project row is available for this selection.".into();
         }
     }
 
-    fn navigation_toolbar(&mut self, ui: &mut Ui) {
+    fn navigation_toolbar(&mut self, ui: &mut Ui, allow_escape: bool) {
         let nav = &mut self.molecular_navigation;
         ui.horizontal_wrapped(|ui| {
             if ui
@@ -428,7 +437,10 @@ impl GENtleApp {
                 nav.travel(true);
             }
             if ui.button("Clear selection").clicked()
-                || ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                || (allow_escape
+                    && ui.input_mut(|input| {
+                        input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+                    }))
             {
                 nav.clear();
             }
@@ -470,6 +482,8 @@ impl GENtleApp {
         let report = match self.molecular_navigation_report() {
             Ok(report) => report,
             Err(message) => {
+                self.molecular_navigation
+                    .discard_stale_selection("The saved handoff is no longer available.");
                 ui.colored_label(egui::Color32::RED, message);
                 return;
             }
@@ -504,10 +518,24 @@ impl GENtleApp {
             );
             return;
         }
+        let missing_sequence_target = |binding: &MolecularNavigationBinding| {
+            let Ok(engine) = self.engine.read() else {
+                return false;
+            };
+            binding.project_targets.iter().any(|target| {
+                target.kind == ProjectNavigationKind::SequenceRecord
+                    && target.availability == NavigationAvailability::Available
+                    && target
+                        .record_id
+                        .as_ref()
+                        .is_some_and(|id| !engine.state().sequences.contains_key(id))
+            })
+        };
         if self.molecular_navigation.current.picks.iter().any(|pick| {
             map.binding_for_workflow_node(&pick.node)
                 .is_none_or(|binding| {
-                    pick.target.as_ref().is_some_and(|id| {
+                    missing_sequence_target(binding)
+                        || pick.target.as_ref().is_some_and(|id| {
                         !binding.cartoon_targets.iter().any(|t| {
                             &t.target_id == id
                                 && t.availability == NavigationAvailability::Available
@@ -515,9 +543,8 @@ impl GENtleApp {
                     })
                 })
         }) {
-            self.molecular_navigation.current.picks.clear();
-            self.molecular_navigation.reset_links();
-            self.molecular_navigation.status = "The saved selection is no longer available.".into();
+            self.molecular_navigation
+                .discard_stale_selection("The saved selection is no longer available.");
         }
         ui.heading("Molecular Workflow");
         ui.small(format!(
@@ -663,14 +690,21 @@ impl GENtleApp {
         .collapsible(false)
         .resizable(true)
         .cleanup_legacy_title_layer(true);
+        let allow_escape =
+            crate::egui_compat::hosted_window_accepts_global_shortcuts(ctx, spec.stable_id);
         crate::egui_compat::show_hosted_window(ctx, &spec, &mut open, |ui| {
-            self.render_molecular_navigation_page(ui);
+            self.render_molecular_navigation_page_with_shortcuts(ui, allow_escape);
         });
         self.molecular_navigation.show = open;
     }
 
+    #[cfg(test)]
     fn render_molecular_navigation_page(&mut self, ui: &mut Ui) {
-        self.navigation_toolbar(ui);
+        self.render_molecular_navigation_page_with_shortcuts(ui, false);
+    }
+
+    fn render_molecular_navigation_page_with_shortcuts(&mut self, ui: &mut Ui, allow_escape: bool) {
+        self.navigation_toolbar(ui, allow_escape);
         if !self.molecular_navigation.status.is_empty() {
             ui.small(&self.molecular_navigation.status);
         }
@@ -775,6 +809,7 @@ impl GENtleApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::Engine;
 
     #[test]
     fn opening_two_handoffs_keeps_local_node_selection_scoped_and_project_unchanged() {
@@ -926,6 +961,149 @@ mod tests {
             .visual_bounding_rect()
     }
 
+    fn key_event(key: egui::Key) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn escape_does_not_clear_selection_while_another_hosted_dialog_is_active() {
+        let (mut app, _) = workflow_app();
+        let selected = app.molecular_navigation.current.clone();
+        let ctx = Context::default();
+        let foreign = crate::egui_compat::HostedWindowSpec::new(
+            "Foreign dialog",
+            Id::unique("foreign_dialog_above_molecular_navigation"),
+            Vec2::new(420.0, 260.0),
+            Vec2::new(240.0, 160.0),
+        );
+        let input = |events| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(1400.0, 1000.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        for events in [vec![], vec![key_event(egui::Key::Escape)]] {
+            ctx.run_ui(input(events), |_| {
+                app.render_molecular_navigation_dialog(&ctx);
+                let mut open = true;
+                crate::egui_compat::show_hosted_window(&ctx, &foreign, &mut open, |ui| {
+                    ui.text_edit_singleline(&mut "foreign input".to_string());
+                });
+            })
+            .drop_without_applying_deltas();
+        }
+        assert_eq!(app.molecular_navigation.current, selected);
+    }
+
+    #[test]
+    fn synchronization_keeps_handoff_selected_and_uses_separate_link_highlights() {
+        let (mut app, _) = workflow_app();
+        let handoff = app.molecular_navigation.current.handoff.clone();
+        let handoff_row = format!("analysis:restriction_cloning_pcr:{handoff}");
+        app.lineage_graph_selected_node_id = Some(handoff_row.clone());
+        let ctx = Context::default();
+        let _ = paint(&ctx, &mut app, Vec2::new(1400.0, 1000.0), vec![]);
+        assert_eq!(
+            app.lineage_graph_selected_node_id.as_deref(),
+            Some(handoff_row.as_str())
+        );
+        assert!(!app.molecular_navigation.linked_rows.is_empty());
+        assert!(!app.molecular_navigation.linked_rows.contains(&handoff_row));
+    }
+
+    #[test]
+    fn two_saved_handoffs_back_navigation_marks_only_the_original_instance() {
+        let (mut app, _) = workflow_app();
+        app.engine
+            .write()
+            .unwrap()
+            .apply(
+                crate::engine::Operation::PrepareRestrictionCloningPcrHandoff {
+                    template: "tpl".into(),
+                    primer_report_id: "tp73_primer_handoff".into(),
+                    pair_index: 0,
+                    destination_vector_seq_id: "vec".into(),
+                    mode: crate::engine::protocol::RestrictionCloningPcrHandoffMode::DirectedPair,
+                    forward_enzyme: "EcoRI".into(),
+                    reverse_enzyme: Some("HindIII".into()),
+                    forward_leader_5prime: Some("AA".into()),
+                    reverse_leader_5prime: Some("CC".into()),
+                },
+            )
+            .unwrap();
+        let reports = app
+            .engine
+            .read()
+            .unwrap()
+            .list_restriction_cloning_pcr_handoffs()
+            .into_iter()
+            .map(|summary| {
+                app.engine
+                    .read()
+                    .unwrap()
+                    .get_restriction_cloning_pcr_handoff(&summary.report_id)
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(reports.len(), 2);
+        assert_eq!(reports[0].template, reports[1].template);
+        let first = &reports[0];
+        let second = &reports[1];
+        let snapshot = |app: &GENtleApp| {
+            let engine = app.engine.read().unwrap();
+            serde_json::to_value((
+                engine.state(),
+                engine.history_summary(),
+                engine.operation_log(),
+                engine.mutation_revision(),
+                engine.execution_revision(),
+            ))
+            .unwrap()
+        };
+        let before = snapshot(&app);
+        app.lineage_graph_selected_node_id = Some(format!(
+            "analysis:restriction_cloning_pcr:{}",
+            first.report_id
+        ));
+        let ctx = Context::default();
+        let size = Vec2::new(1450.0, 1000.0);
+        app.open_molecular_navigation_for_handoff(
+            &first.report_id,
+            Some("product.forward_primer".into()),
+        );
+        let _ = paint(&ctx, &mut app, size, vec![]);
+        let first_rows = app.molecular_navigation.linked_rows.clone();
+        assert_eq!(first_rows.len(), 1);
+
+        app.open_molecular_navigation_for_handoff(
+            &second.report_id,
+            Some("product.reverse_primer".into()),
+        );
+        let _ = paint(&ctx, &mut app, size, vec![]);
+        assert_ne!(app.molecular_navigation.linked_rows, first_rows);
+        app.molecular_navigation.travel(false);
+        let _ = paint(&ctx, &mut app, size, vec![]);
+        assert_eq!(app.molecular_navigation.current.handoff, first.report_id);
+        assert_eq!(
+            app.molecular_navigation.current.picks,
+            vec![Pick::node("product.forward_primer")]
+        );
+        assert_eq!(app.molecular_navigation.linked_rows, first_rows);
+        assert_eq!(
+            app.lineage_graph_selected_node_id.as_deref(),
+            Some(format!("analysis:restriction_cloning_pcr:{}", first.report_id).as_str())
+        );
+        assert_eq!(snapshot(&app), before);
+    }
+
     #[test]
     fn workflow_box_click_selects_the_vector_without_inventing_a_mechanism() {
         let (mut app, _) = workflow_app();
@@ -976,6 +1154,11 @@ mod tests {
     fn cartoon_click_at_zoom_round_trips_to_the_exact_project_record_without_edits() {
         let (mut app, _) = workflow_app();
         app.refresh_lineage_cache_if_needed();
+        app.lineage_graph_selected_node_id = Some("n_tpl".into());
+        app.active_window_menu_key = Some(GENtleApp::native_menu_key_for_viewport(
+            egui::ViewportId::ROOT,
+        ));
+        assert_eq!(app.selected_sequence_context(false).unwrap().0, "tpl");
         let snapshot = |app: &GENtleApp| {
             let engine = app.engine.read().unwrap();
             serde_json::to_value((
@@ -1034,7 +1217,8 @@ mod tests {
         let row_id = app.engine.read().unwrap().state().lineage.seq_to_node
             [&report.extended_forward_seq_id]
             .clone();
-        assert_eq!(app.lineage_graph_selected_node_id.as_ref(), Some(&row_id));
+        assert_eq!(app.lineage_graph_selected_node_id.as_deref(), Some("n_tpl"));
+        assert_eq!(app.selected_sequence_context(false).unwrap().0, "tpl");
         let template = app
             .lineage_rows
             .iter()
@@ -1051,8 +1235,54 @@ mod tests {
         app.molecular_navigation.travel(false);
         let _ = paint(&ctx, &mut app, size, vec![]);
         assert_eq!(app.molecular_navigation.current, selected);
+        assert_eq!(app.lineage_graph_selected_node_id.as_deref(), Some("n_tpl"));
+        assert_eq!(app.selected_sequence_context(false).unwrap().0, "tpl");
+        app.molecular_navigation.clear();
+        let _ = paint(&ctx, &mut app, size, vec![]);
+        assert_eq!(app.lineage_graph_selected_node_id.as_deref(), Some("n_tpl"));
+        assert_eq!(app.selected_sequence_context(false).unwrap().0, "tpl");
+        app.navigate_project_target(
+            ProjectNavigationKind::SequenceRecord,
+            &report.extended_forward_seq_id,
+        );
         assert_eq!(app.lineage_graph_selected_node_id, Some(row_id));
+        assert_eq!(
+            app.selected_sequence_context(false).unwrap().0,
+            report.extended_forward_seq_id
+        );
         assert_eq!(snapshot(&app), before);
+    }
+
+    #[test]
+    fn missing_handoff_or_sequence_discards_stale_navigation_highlights() {
+        let (mut app, _) = workflow_app();
+        let ctx = Context::default();
+        let size = Vec2::new(1400.0, 1000.0);
+        let _ = paint(&ctx, &mut app, size, vec![]);
+        assert!(!app.molecular_navigation.linked_rows.is_empty());
+        let report = app.molecular_navigation_report().unwrap();
+        app.engine
+            .write()
+            .unwrap()
+            .state_mut()
+            .sequences
+            .remove(&report.extended_forward_seq_id);
+        let _ = paint(&ctx, &mut app, size, vec![]);
+        assert!(app.molecular_navigation.current.picks.is_empty());
+        assert!(app.molecular_navigation.linked_rows.is_empty());
+        assert!(
+            app.molecular_navigation
+                .status
+                .contains("no longer available")
+        );
+
+        app.molecular_navigation.current.handoff = "deleted-handoff".into();
+        app.molecular_navigation.current.picks = vec![Pick::node("product.template")];
+        app.molecular_navigation.linked_rows.insert("n_tpl".into());
+        let _ = paint(&ctx, &mut app, size, vec![]);
+        assert!(app.molecular_navigation.current.picks.is_empty());
+        assert!(app.molecular_navigation.linked_rows.is_empty());
+        assert!(app.molecular_navigation.status.contains("handoff"));
     }
 
     #[test]

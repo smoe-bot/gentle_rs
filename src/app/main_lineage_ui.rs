@@ -91,10 +91,22 @@ impl GENtleApp {
             });
         };
         for entry in engine.list_uniprot_entries() {
-            push("UniProt", entry.entry_id, entry.accession, entry.imported_at_unix_ms, entry.sequence_length);
+            push(
+                "UniProt",
+                entry.entry_id,
+                entry.accession,
+                entry.imported_at_unix_ms,
+                entry.sequence_length,
+            );
         }
         for entry in engine.list_ensembl_protein_entries() {
-            push("Ensembl", entry.entry_id, entry.protein_id, entry.imported_at_unix_ms, entry.sequence_length);
+            push(
+                "Ensembl",
+                entry.entry_id,
+                entry.protein_id,
+                entry.imported_at_unix_ms,
+                entry.sequence_length,
+            );
         }
     }
 
@@ -1852,9 +1864,9 @@ impl GENtleApp {
                                 let is_selected = self
                                     .lineage_graph_selected_node_id
                                     .as_ref()
-                                    .is_some_and(|node_id| node_id == &row.node_id)
-                                    || (self.molecular_navigation.show
-                                        && self.molecular_navigation.selected_rows.contains(&row.node_id));
+                                    .is_some_and(|node_id| node_id == &row.node_id);
+                                let is_linked = self.molecular_navigation.show
+                                    && self.molecular_navigation.linked_rows.contains(&row.node_id);
                                 let is_hovered = hovered_node_id
                                     .as_ref()
                                     .is_some_and(|node_id| node_id == &row.node_id)
@@ -1864,6 +1876,11 @@ impl GENtleApp {
                                     egui::Stroke::new(
                                         (2.4 * graph_zoom).clamp(1.6, 4.0),
                                         egui::Color32::from_rgb(250, 220, 80),
+                                    )
+                                } else if is_linked {
+                                    egui::Stroke::new(
+                                        (2.2 * graph_zoom).clamp(1.5, 3.6),
+                                        egui::Color32::from_rgb(35, 155, 190),
                                     )
                                 } else if is_hovered {
                                     egui::Stroke::new(
@@ -3089,11 +3106,20 @@ impl GENtleApp {
                                     if node_response.hovered() {
                                         self.molecular_navigation.project_hover = Some(row.node_id.clone());
                                     }
-                                    if self.molecular_navigation.selected_rows.contains(&row.node_id)
-                                        || self.molecular_navigation.hovered_rows.contains(&row.node_id)
-                                    {
-                                        ui.painter().rect_stroke(node_response.rect, 2.0,
-                                            ui.visuals().selection.stroke, egui::StrokeKind::Inside);
+                                    if self.molecular_navigation.linked_rows.contains(&row.node_id) {
+                                        ui.painter().rect_stroke(
+                                            node_response.rect,
+                                            2.0,
+                                            egui::Stroke::new(2.0, egui::Color32::from_rgb(35, 155, 190)),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                    } else if self.molecular_navigation.hovered_rows.contains(&row.node_id) {
+                                        ui.painter().rect_stroke(
+                                            node_response.rect,
+                                            2.0,
+                                            egui::Stroke::new(1.5, egui::Color32::from_rgb(130, 195, 210)),
+                                            egui::StrokeKind::Inside,
+                                        );
                                     }
                                 }
                                 match row.kind {
