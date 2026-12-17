@@ -1,5 +1,17 @@
 # GENtle Changelog
 
+## 2026-12-17 - Resolve Cartoon Navigation By Explicit Identity
+
+- Prefer exact event/molecule/feature/strand targets. An otherwise unlinked
+  painted segment may follow only its explicit feature-to-molecule-to-event
+  hierarchy and is labelled `Part of ...`; colour, text, sequence equality and
+  proximity never create a link.
+- Validate unique event IDs and parent-scoped molecule/feature IDs. Check each
+  available generated navigation target against the real renderer regions and
+  keep unavailable targets inert.
+- Show strand and relation names as user-facing biological language while
+  retaining explicit ambiguity selection.
+
 ## 2026-12-17 - Keep Molecular Navigation Selection Local
 
 - Let Escape clear molecular-workflow selection only when that hosted window is

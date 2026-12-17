@@ -10,6 +10,7 @@ use gentle_protocol::molecular_navigation::{
     CartoonNavigationTarget, CartoonStrand, NavigationAvailability,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 pub use gentle_protocol::ProtocolCartoonKind;
 
@@ -356,6 +357,7 @@ impl ProtocolCartoonSpec {
         if self.events.is_empty() {
             return Err("Protocol cartoon must contain at least one event".to_string());
         }
+        let mut event_ids = BTreeSet::new();
         for (event_idx, event) in self.events.iter().enumerate() {
             if event.id.trim().is_empty() {
                 return Err(format!(
@@ -370,6 +372,13 @@ impl ProtocolCartoonSpec {
                     event.id, self.id
                 ));
             }
+            if !event_ids.insert(event.id.as_str()) {
+                return Err(format!(
+                    "Protocol '{}' repeats event id '{}'",
+                    self.id, event.id
+                ));
+            }
+            let mut molecule_ids = BTreeSet::new();
             for molecule in &event.molecules {
                 if molecule.id.trim().is_empty() {
                     return Err(format!(
@@ -381,6 +390,12 @@ impl ProtocolCartoonSpec {
                     return Err(format!(
                         "Molecule '{}' in event '{}' has no feature fragments",
                         molecule.id, event.id
+                    ));
+                }
+                if !molecule_ids.insert(molecule.id.as_str()) {
+                    return Err(format!(
+                        "Event '{}' repeats molecule id '{}'",
+                        event.id, molecule.id
                     ));
                 }
                 if molecule.topology == DnaTopologyCartoon::Circular
@@ -404,7 +419,20 @@ impl ProtocolCartoonSpec {
                         ));
                     }
                 }
+                let mut feature_ids = BTreeSet::new();
                 for feature in &molecule.features {
+                    if feature.id.trim().is_empty() {
+                        return Err(format!(
+                            "Molecule '{}' in event '{}' contains a feature with empty id",
+                            molecule.id, event.id
+                        ));
+                    }
+                    if !feature_ids.insert(feature.id.as_str()) {
+                        return Err(format!(
+                            "Molecule '{}' in event '{}' repeats feature id '{}'",
+                            molecule.id, event.id, feature.id
+                        ));
+                    }
                     if feature.top_length_bp == 0 && feature.bottom_length_bp == 0 {
                         return Err(format!(
                             "Feature '{}' in molecule '{}' has zero top/bottom strand length",
@@ -5679,6 +5707,37 @@ mod tests {
             events: vec![],
         };
         assert!(invalid.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_duplicate_event_molecule_and_feature_ids_in_their_scopes() {
+        let base = custom_test_spec();
+
+        let mut duplicate_event = base.clone();
+        duplicate_event.events.push(duplicate_event.events[0].clone());
+        assert!(duplicate_event.validate().unwrap_err().contains("repeats event id"));
+
+        let mut duplicate_molecule = base.clone();
+        let molecule = duplicate_molecule.events[0].molecules[0].clone();
+        duplicate_molecule.events[0].molecules.push(molecule);
+        assert!(
+            duplicate_molecule
+                .validate()
+                .unwrap_err()
+                .contains("repeats molecule id")
+        );
+
+        let mut duplicate_feature = base;
+        let feature = duplicate_feature.events[0].molecules[0].features[0].clone();
+        duplicate_feature.events[0].molecules[0]
+            .features
+            .push(feature);
+        assert!(
+            duplicate_feature
+                .validate()
+                .unwrap_err()
+                .contains("repeats feature id")
+        );
     }
 
     #[test]

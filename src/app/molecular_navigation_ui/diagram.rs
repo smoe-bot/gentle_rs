@@ -18,11 +18,37 @@ pub(super) struct Hit {
 
 impl Hit {
     pub fn cartoon(region: &CartoonRegion, cartoon: &str, map: &MolecularNavigationMap) -> Self {
-        let mut links = Vec::new();
+        let mut direct = Vec::new();
+        let mut molecule = Vec::new();
+        let mut event = Vec::new();
         for binding in &map.bindings {
             for target in &binding.cartoon_targets {
                 if region.matches(cartoon, target) {
-                    links.push(Pick {
+                    direct.push(Pick {
+                        node: binding.workflow_node_id.clone(),
+                        target: Some(target.target_id.clone()),
+                        strand: region.strand,
+                    });
+                } else if target.availability == NavigationAvailability::Available
+                    && target.cartoon_id == cartoon
+                    && target.event_id == region.event_id
+                    && target.molecule_id == region.molecule_id
+                    && target.feature_id.is_none()
+                    && region.feature_id.is_some()
+                {
+                    molecule.push(Pick {
+                        node: binding.workflow_node_id.clone(),
+                        target: Some(target.target_id.clone()),
+                        strand: region.strand,
+                    });
+                } else if target.availability == NavigationAvailability::Available
+                    && target.cartoon_id == cartoon
+                    && target.event_id == region.event_id
+                    && target.molecule_id.is_none()
+                    && target.feature_id.is_none()
+                    && region.molecule_id.is_some()
+                {
+                    event.push(Pick {
                         node: binding.workflow_node_id.clone(),
                         target: Some(target.target_id.clone()),
                         strand: region.strand,
@@ -32,8 +58,21 @@ impl Hit {
         }
         let mut label = region.label.clone();
         if let Some(strand) = region.strand {
-            label.push_str(&format!(" · {strand:?} strand"));
+            label.push_str(&format!(" · {}", strand_label(strand)));
         }
+        let links = if !direct.is_empty() {
+            direct
+        } else if !molecule.is_empty() {
+            if let Some(id) = region.molecule_id.as_deref() {
+                label.push_str(&format!(" · Part of molecule {id}"));
+            }
+            molecule
+        } else {
+            if !event.is_empty() {
+                label.push_str(&format!(" · Part of event {}", region.event_id));
+            }
+            event
+        };
         Self {
             bounds: region.bounds,
             label,
@@ -45,6 +84,49 @@ impl Hit {
         let [x, y, w, h] = self.bounds;
         Rect::from_min_size(image.min + Vec2::new(x, y) * scale, Vec2::new(w, h) * scale)
     }
+}
+
+fn strand_label(strand: CartoonStrand) -> &'static str {
+    match strand {
+        CartoonStrand::Top => "top strand",
+        CartoonStrand::Bottom => "bottom strand",
+        CartoonStrand::Both => "both strands",
+    }
+}
+
+pub(super) fn validate_cartoon_region_contract(
+    cartoon: &str,
+    map: &MolecularNavigationMap,
+    regions: &[CartoonRegion],
+) -> Result<(), String> {
+    for binding in &map.bindings {
+        for target in &binding.cartoon_targets {
+            if target.cartoon_id != cartoon {
+                continue;
+            }
+            let direct = regions.iter().any(|region| region.matches(cartoon, target));
+            if target.availability == NavigationAvailability::Available && !direct {
+                return Err(format!(
+                    "Available cartoon target '{}' has no exact renderer region",
+                    target.target_id
+                ));
+            }
+            if target.availability != NavigationAvailability::Available
+                && regions.iter().any(|region| {
+                    Hit::cartoon(region, cartoon, map)
+                        .links
+                        .iter()
+                        .any(|link| link.target.as_ref() == Some(&target.target_id))
+                })
+            {
+                return Err(format!(
+                    "Unavailable cartoon target '{}' produced an active link",
+                    target.target_id
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn hit_at(hits: &[Hit], image: Rect, scale: Vec2, clip: Rect, point: Pos2) -> Option<&Hit> {
@@ -191,6 +273,90 @@ impl Diagram {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gentle_protocol::molecular_navigation::{
+        CartoonNavigationTarget, MolecularNavigationBinding,
+    };
+
+    fn map_with_targets(targets: Vec<CartoonNavigationTarget>) -> MolecularNavigationMap {
+        MolecularNavigationMap {
+            bindings: vec![MolecularNavigationBinding {
+                workflow_node_id: "workflow.node".into(),
+                cartoon_targets: targets,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn target(id: &str, feature: Option<&str>, strand: Option<CartoonStrand>) -> CartoonNavigationTarget {
+        CartoonNavigationTarget {
+            target_id: id.into(),
+            cartoon_id: "cartoon".into(),
+            event_id: "event".into(),
+            molecule_id: Some("molecule".into()),
+            feature_id: feature.map(str::to_string),
+            strand,
+            availability: NavigationAvailability::Available,
+            ..Default::default()
+        }
+    }
+
+    fn feature_region(strand: CartoonStrand) -> CartoonRegion {
+        CartoonRegion {
+            event_id: "event".into(),
+            molecule_id: Some("molecule".into()),
+            feature_id: Some("feature".into()),
+            strand: Some(strand),
+            label: "Unlinked segment".into(),
+            bounds: [0.0, 0.0, 10.0, 10.0],
+        }
+    }
+
+    #[test]
+    fn direct_feature_link_precedes_explicit_molecule_parent_fallback() {
+        let map = map_with_targets(vec![
+            target("molecule-target", None, None),
+            target("feature-target", Some("feature"), Some(CartoonStrand::Top)),
+        ]);
+        let hit = Hit::cartoon(&feature_region(CartoonStrand::Top), "cartoon", &map);
+        assert_eq!(hit.links.len(), 1);
+        assert_eq!(hit.links[0].target.as_deref(), Some("feature-target"));
+        assert!(!hit.label.contains("Part of"));
+    }
+
+    #[test]
+    fn unlinked_feature_uses_only_explicit_molecule_then_event_hierarchy() {
+        let molecule = map_with_targets(vec![target("molecule-target", None, None)]);
+        let hit = Hit::cartoon(&feature_region(CartoonStrand::Top), "cartoon", &molecule);
+        assert_eq!(hit.links.len(), 1);
+        assert_eq!(hit.links[0].target.as_deref(), Some("molecule-target"));
+        assert!(hit.label.contains("Part of molecule molecule"));
+
+        let mut event_target = target("event-target", None, None);
+        event_target.molecule_id = None;
+        let event = map_with_targets(vec![event_target]);
+        let hit = Hit::cartoon(&feature_region(CartoonStrand::Top), "cartoon", &event);
+        assert_eq!(hit.links[0].target.as_deref(), Some("event-target"));
+        assert!(hit.label.contains("Part of event event"));
+    }
+
+    #[test]
+    fn strand_specific_links_use_human_labels_and_never_cross_strands() {
+        let map = map_with_targets(vec![target(
+            "bottom-target",
+            Some("feature"),
+            Some(CartoonStrand::Bottom),
+        )]);
+        assert!(
+            Hit::cartoon(&feature_region(CartoonStrand::Top), "cartoon", &map)
+                .links
+                .is_empty()
+        );
+        let bottom = Hit::cartoon(&feature_region(CartoonStrand::Bottom), "cartoon", &map);
+        assert_eq!(bottom.links.len(), 1);
+        assert!(bottom.label.contains("bottom strand"));
+        assert!(!bottom.label.contains("Bottom"));
+    }
 
     #[test]
     fn clipped_and_scrolled_hit_test_uses_paint_order_not_colour() {

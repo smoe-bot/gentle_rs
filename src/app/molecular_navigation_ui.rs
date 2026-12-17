@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 #[path = "molecular_navigation_ui/diagram.rs"]
 mod diagram;
-use diagram::{Diagram, Hit};
+use diagram::{Diagram, Hit, validate_cartoon_region_contract};
 
 const OPEN_REQUEST_ID: &str = "gentle.molecular_navigation.open_request.v1";
 
@@ -332,14 +332,23 @@ impl GENtleApp {
                     continue;
                 }
                 let selected = pick.target.as_ref() == Some(&target.target_id);
+                let relation = match target.relation {
+                    gentle_protocol::molecular_navigation::CartoonRelation::Schematic =>
+                        "schematic",
+                    gentle_protocol::molecular_navigation::CartoonRelation::BoundRegion =>
+                        "bound region",
+                    gentle_protocol::molecular_navigation::CartoonRelation::Similarity =>
+                        "sequence similarity",
+                    gentle_protocol::molecular_navigation::CartoonRelation::Complementarity =>
+                        "complementary sequence",
+                };
                 let label = format!(
-                    "{} · {:?}",
+                    "{} · {relation}",
                     target
                         .feature_id
                         .as_ref()
                         .or(target.molecule_id.as_ref())
-                        .unwrap_or(&target.event_id),
-                    target.relation
+                        .unwrap_or(&target.event_id)
                 );
                 if ui.selectable_label(selected, label).clicked() {
                     self.molecular_navigation.select(
@@ -622,6 +631,13 @@ impl GENtleApp {
                 );
             });
             let (svg, regions) = render_cartoon_with_regions(&spec, &targets);
+            if let Err(message) = validate_cartoon_region_contract(&spec.id, map, &regions) {
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    format!("Cartoon navigation unavailable: {message}"),
+                );
+                return;
+            }
             let hits: Vec<_> = regions
                 .iter()
                 .map(|r| Hit::cartoon(r, &spec.id, map))
@@ -895,6 +911,57 @@ mod tests {
     }
 
     #[test]
+    fn generated_navigation_map_matches_real_renderer_regions_and_unavailable_targets_do_not_link() {
+        let (app, _) = workflow_app();
+        let report = app.molecular_navigation_report().unwrap();
+        let graph = report
+            .workflow_hints
+            .operation_product_graph
+            .as_deref()
+            .unwrap();
+        let map = report.workflow_hints.navigation_map.as_deref().unwrap();
+        let spec = gentle_render::protocol_cartoon::protocol_cartoon_spec_for_kind(
+            &gentle_protocol::ProtocolCartoonKind::PcrAssayPairWithTail,
+        );
+        let (_, regions) = render_cartoon_with_regions(&spec, &[]);
+        validate_cartoon_region_contract(&spec.id, map, &regions).unwrap();
+
+        let mut unavailable = map.clone();
+        let target = unavailable
+            .bindings
+            .iter_mut()
+            .flat_map(|binding| &mut binding.cartoon_targets)
+            .find(|target| target.target_id.ends_with(":forward-site"))
+            .unwrap();
+        let target_id = target.target_id.clone();
+        target.availability = NavigationAvailability::Unavailable;
+        target.reason = Some("review fixture".into());
+        unavailable.validate(graph).unwrap();
+        validate_cartoon_region_contract(&spec.id, &unavailable, &regions).unwrap();
+        assert!(regions.iter().all(|region| {
+            Hit::cartoon(region, &spec.id, &unavailable)
+                .links
+                .iter()
+                .all(|link| link.target.as_ref() != Some(&target_id))
+        }));
+
+        let mut broken = map.clone();
+        let target = broken
+            .bindings
+            .iter_mut()
+            .flat_map(|binding| &mut binding.cartoon_targets)
+            .find(|target| target.target_id.ends_with(":forward-site"))
+            .unwrap();
+        target.feature_id = Some("missing-renderer-feature".into());
+        broken.validate(graph).unwrap();
+        assert!(
+            validate_cartoon_region_contract(&spec.id, &broken, &regions)
+                .unwrap_err()
+                .contains("no exact renderer region")
+        );
+    }
+
+    #[test]
     fn owning_operation_opens_exact_history_entry_not_the_handoff() {
         let (mut app, owner) = workflow_app();
         let before = serde_json::to_value(app.engine.read().unwrap().state()).unwrap();
@@ -1148,6 +1215,66 @@ mod tests {
                 .any(|s| matches!(&s.shape, egui::Shape::Text(t)
             if t.galley.text().starts_with("No linked PCR illustration")))
         );
+    }
+
+    #[test]
+    fn clicking_unlinked_segment_uses_explicit_linked_molecule_parent() {
+        let (mut app, _) = workflow_app();
+        app.molecular_navigation.clear();
+        let report = app.molecular_navigation_report().unwrap();
+        let map = report.workflow_hints.navigation_map.as_deref().unwrap();
+        let spec = gentle_render::protocol_cartoon::protocol_cartoon_spec_for_kind(
+            &gentle_protocol::ProtocolCartoonKind::PcrAssayPairWithTail,
+        );
+        let (_, regions) = render_cartoon_with_regions(&spec, &[]);
+        let site = regions
+            .iter()
+            .find(|region| {
+                region.event_id == "insertion_intent"
+                    && region.molecule_id.as_deref() == Some("insertion_intent_layout")
+                    && region.feature_id.is_some()
+                    && Hit::cartoon(region, &spec.id, map)
+                        .label
+                        .contains("Part of molecule insertion_intent_layout")
+            })
+            .unwrap();
+        let link = Hit::cartoon(site, &spec.id, map);
+        assert_eq!(link.links.len(), 1);
+        assert_eq!(link.links[0].node, "product.template");
+        assert!(
+            link.links[0]
+                .target
+                .as_deref()
+                .unwrap()
+                .ends_with(":template-context")
+        );
+
+        let ctx = Context::default();
+        let size = Vec2::new(1550.0, 1300.0);
+        let (_, uploads) = paint(&ctx, &mut app, size, vec![]);
+        let (frame, _) = paint(&ctx, &mut app, size, vec![]);
+        let (id, raster) = &uploads[1];
+        let image = image_rect(&frame, *id);
+        let [x, y, w, h] = site.bounds;
+        let pos = image.min
+            + Vec2::new(
+                (x + 0.5 * w) * image.width() / raster.width() as f32,
+                (y + 0.5 * h) * image.height() / raster.height() as f32,
+            );
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let _ = paint(
+            &ctx,
+            &mut app,
+            size,
+            vec![egui::Event::PointerMoved(pos), button(true)],
+        );
+        let _ = paint(&ctx, &mut app, size, vec![button(false)]);
+        assert_eq!(app.molecular_navigation.current.picks, link.links);
     }
 
     #[test]
