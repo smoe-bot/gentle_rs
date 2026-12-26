@@ -230,10 +230,13 @@ pub(super) fn show(
     let Some(preview) = active.as_mut().filter(|p| p.id == component.id) else {
         return;
     };
-    let result = match &mut preview.content {
-        Content::Screen(panel) => return panel.show(ui, component, &guard),
-        Content::Chart(_, result) => result.as_ref(),
+    if let Content::Screen(panel) = &mut preview.content {
+        return panel.show(ui, component, &guard);
+    }
+    let Content::Chart(_, result) = &preview.content else {
+        unreachable!("screen previews return before chart rendering")
     };
+    let result = result.as_ref();
     drop(guard);
     match result {
         Ok((source, chart)) => {
