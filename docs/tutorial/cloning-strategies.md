@@ -2,6 +2,35 @@
 
 Native Linux GUI details (33d4001b) accompany fixed GENtle teaching diagrams. The diagrams are not generated from the displayed project.
 
+## Start with selections, a target or a method
+
+Use **Extract Sel** on a map or text selection to create a project sequence.
+Retain each record ID and source interval. In **Desired Construct Cartoon**
+([03.12](03-12_desired_construct_cartoon.md)), bind known components as
+**Project sequence**. Collect A, B, C but move C before B using the arrows.
+Choose orientation separately. V → A → C → B → V depicts one backbone and
+four boundaries, not two copies of V.
+
+Alternatively start in the specialist. Gibson accepts ordered insert rows.
+The Golden Gate Multi Insert template has two insert fields and cannot take
+this three-insert example unchanged. The desired-target editor has a Gibson
+handoff, not a shared executable handoff to both methods. The single-insert
+examples below are independent exercises.
+
+## Known library, unidentified member
+
+In a disposable draft label a component Library L and choose **Unknown placeholder**.
+The optional length displays 0 for unset, not an empty insert.
+
+![Native unknown component](figures/native-library-row.png)
+
+![Native target preview detail with hatching](figures/native-library-preview.png)
+
+Hatching marks unknown sequence. The label is not a library binding.
+**Proposed, not implemented:** distinguish an unfinished choice from a
+deliberate draw from a named library. Keep clone observations separate from
+member identification and attach later evidence without rewriting intent.
+
 ## Golden Gate — Select the single-insert routine
 
 Open Patterns > Routine Assistant. In query, enter Golden Gate and click Find Candidates. Scroll to Golden Gate Type IIS Single Insert and click Select. The first result in this session was Destination Cleanup, a different task.
