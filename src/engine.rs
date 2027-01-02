@@ -4334,6 +4334,9 @@ pub enum Operation {
         seq_id: String,
         request: Box<gentle_protocol::gene_expression_map::GeneExpressionMapRequest>,
     },
+    InspectJunctionComparison {
+        request: Box<JunctionComparisonRequest>,
+    },
     InspectProbeJunctions {
         seq_id: String,
         request: Box<gentle_protocol::gene_expression_map::GeneExpressionMapRequest>,
@@ -11083,6 +11086,7 @@ impl GentleEngine {
                 | Operation::InspectGeneExpressionMap { .. }
                 | Operation::InspectProbeTranscriptMatrix { .. }
                 | Operation::InspectProbeJunctions { .. }
+                | Operation::InspectJunctionComparison { .. }
                 | Operation::PlanDnaSequenceDesign { .. }
                 | Operation::PlanSynonymousRestriction { .. }
                 | Operation::ComputeTssTfbsProfiles { .. }

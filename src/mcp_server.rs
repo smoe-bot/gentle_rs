@@ -1465,6 +1465,7 @@ fn tool_command_paths(name: &str) -> &'static [&'static str] {
             "gene-sets expression-map",
             "gene-sets probe-transcripts",
             "gene-sets probe-junctions",
+            "gene-sets compare-junctions",
             "taxonomy resolve",
             "taxonomy fetch",
             "codon-optimization prepare",
@@ -5757,6 +5758,43 @@ mod tests {
         assert!(report["tsv"].as_str().unwrap().contains("\nHit\tid_only\ttrue\t1\t1\t1\t1\t"));
         assert_eq!(fs::read(path).unwrap(), before);
         assert_eq!(fs::read_to_string(catalog).unwrap(), gmt);
+    }
+
+    #[test]
+    fn g22_mcp_and_shell_return_identical_comparisons_without_a_loaded_locus() {
+        use crate::engine::GentleEngine;
+        use crate::engine_shell::{execute_shell_command, parse_shell_line, quote_shell_arg};
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("empty project.json");
+        let path = state.to_str().unwrap();
+        let request = GentleEngine::synthetic_junction_comparison(dir.path());
+        let mut engine = GentleEngine::new();
+        engine.state().save_to_path(path).unwrap();
+        let before = fs::read(path).unwrap();
+        let journal = engine.journal_len();
+        for format in ["json", "tsv", "svg"] {
+            let cmd = parse_shell_line(&format!(
+                "gene-sets compare-junctions --gene-id {} --assembly {} --reference-fasta {} \
+                 --report B {} --report A {} --format {format}",
+                request.gene_id, request.assembly, quote_shell_arg(&request.reference_fasta),
+                quote_shell_arg(&request.reports[0].path), quote_shell_arg(&request.reports[1].path)
+            )).unwrap();
+            let run = execute_shell_command(&mut engine, &cmd).unwrap();
+            assert!(!run.state_changed);
+            assert_eq!(engine.journal_len(), journal);
+            let mut args = json!({"operation":{"InspectJunctionComparison":{"request":request}}});
+            args["operation"]["InspectJunctionComparison"]["request"]["format"] = json!(format);
+            assert_eq!(op_tool_result(path, &args)["isError"], true);
+            args["confirm"] = json!(true);
+            let response = op_tool_result(path, &args);
+            assert_ne!(response["isError"], true, "{response}");
+            let report = &response["structuredContent"]["result"]["junction_comparison"];
+            assert_eq!(report["schema"], "gentle.junction_comparison.v1");
+            assert_eq!(report, &run.output["result"]["junction_comparison"]);
+            assert_eq!(report["tsv"].is_string(), format == "tsv");
+            assert_eq!(report["svg"].is_string(), format == "svg");
+            assert_eq!(fs::read(path).unwrap(), before);
+        }
     }
 
     #[test]

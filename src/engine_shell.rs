@@ -22336,6 +22336,29 @@ fn gene_set_heatmap_descriptor(id: &str) -> Value {
     })
 }
 
+fn junction_comparison_descriptor(id: &str) -> Value {
+    let command = id.contains(' ');
+    let args = if command {
+        vec![
+            json!({"name":"--gene-id","required":true,"subject_kind":"other","detail":"Exact gene ID in bound J1 annotation models."}),
+            json!({"name":"--assembly","required":true,"subject_kind":"other","detail":"Exact assembly used by J1."}),
+            json!({"name":"--reference-fasta","required":true,"subject_kind":"other","detail":"Full uncompressed local FASTA bound by all reports."}),
+            json!({"name":"--report","required":true,"subject_kind":"other","detail":"Repeat LABEL PATH for 1 to 16 local completed J1 reports."}),
+            json!({"name":"--format","required":false,"subject_kind":"other","detail":"json (default), tsv or svg."}),
+        ]
+    } else {
+        vec![json!({"name":"request","required":true,"subject_kind":"other",
+            "detail":"{reports:[{label,path},...], gene_id, assembly, reference_fasta, format?:json|tsv|svg}"})]
+    };
+    json!({
+        "id":id, "kind":if command {"command"} else {"operation"},
+        "mutating":"false", "requires_confirmation":false, "args":args,
+        "reads":[], "effects":[], "precondition_expr":{"all":[]},
+        "description":"Compare exact saved J1 junctions by report, library, cDNA preparation and sample. Missing counts are not zeros; no pooling or new analysis.",
+        "annotation_status":"fact_annotated", "registry":registry_metadata_for_introspection(id)
+    })
+}
+
 fn gene_expression_map_descriptor(id: &str) -> Value {
     let command = id.contains(' ');
     let junctions = matches!(id, "gene-sets probe-junctions" | "InspectProbeJunctions");
@@ -23114,6 +23137,8 @@ fn annotated_introspection_capability_descriptors() -> Vec<Value> {
         gene_expression_map_descriptor("InspectProbeTranscriptMatrix"),
         gene_expression_map_descriptor("gene-sets probe-junctions"),
         gene_expression_map_descriptor("InspectProbeJunctions"),
+        junction_comparison_descriptor("gene-sets compare-junctions"),
+        junction_comparison_descriptor("InspectJunctionComparison"),
         negative_design_capability_descriptor("negative-design preview"),
         negative_design_capability_descriptor("PreviewNegativeDesign"),
         sequence_design_capability_descriptor("sequence-design plan", false),
@@ -43496,14 +43521,56 @@ fn parse_gene_set_heatmap(tokens: &[String], subcommand: &str) -> Result<ShellCo
     })
 }
 
+fn parse_junction_comparison(tokens: &[String]) -> Result<ShellCommand, String> {
+    use gentle_protocol::gene_set_heatmap::{HeatmapFormat, HeatmapInput};
+    let usage = "gene-sets compare-junctions --gene-id ID --assembly ID --reference-fasta PATH --report LABEL PATH [--report LABEL PATH ...] [--format json|tsv|svg]";
+    let (mut gene_id, mut assembly, mut reference_fasta, mut format) = (None, None, None, None);
+    let mut reports = Vec::new();
+    let mut args = tokens.iter().map(String::as_str);
+    while let Some(flag) = args.next() {
+        let value = args.next().filter(|v| !v.starts_with("--")).ok_or(usage)?;
+        match flag {
+            "--gene-id" if gene_id.is_none() => gene_id = Some(value.to_owned()),
+            "--assembly" if assembly.is_none() => assembly = Some(value.to_owned()),
+            "--reference-fasta" if reference_fasta.is_none() => reference_fasta = Some(value.to_owned()),
+            "--report" => {
+                let path = args.next().filter(|v| !v.starts_with("--")).ok_or(usage)?;
+                reports.push(HeatmapInput { label: value.into(), path: path.into() });
+            }
+            "--format" if format.is_none() => {
+                format = Some(match value {
+                    "json" => HeatmapFormat::Json,
+                    "tsv" => HeatmapFormat::Tsv,
+                    "svg" => HeatmapFormat::Svg,
+                    _ => return Err(usage.into()),
+                });
+            }
+            _ => return Err(usage.into()),
+        }
+    }
+    let request = crate::engine::JunctionComparisonRequest {
+        gene_id: gene_id.ok_or(usage)?,
+        assembly: assembly.ok_or(usage)?,
+        reference_fasta: reference_fasta.ok_or(usage)?,
+        reports,
+        format: format.unwrap_or_default(),
+    };
+    request.validate().map_err(|e| e.message)?;
+    let op = Operation::InspectJunctionComparison { request: Box::new(request) };
+    Ok(ShellCommand::Op {
+        payload: serde_json::to_string(&op).map_err(|e| e.to_string())?,
+    })
+}
+
 fn parse_gene_sets_command(tokens: &[String]) -> Result<ShellCommand, String> {
     if tokens.len() < 2 {
         return Err(
-            "gene-sets requires a subcommand: resolve, check-background, compare-groups, heatmap, gene-heatmap, expression-map, probe-transcripts, probe-junctions, produce, create-pool, promoter-cohort, or regulatory-partner-screen"
+            "gene-sets requires a subcommand: resolve, check-background, compare-groups, heatmap, gene-heatmap, expression-map, probe-transcripts, probe-junctions, compare-junctions, produce, create-pool, promoter-cohort, or regulatory-partner-screen"
                 .to_string(),
         );
     }
     match tokens[1].as_str() {
+        "compare-junctions" => parse_junction_comparison(&tokens[2..]),
         kind @ ("heatmap" | "gene-heatmap" | "expression-map" | "probe-transcripts" | "probe-junctions") => parse_gene_set_heatmap(&tokens[2..], kind),
         "check-background" | "compare-groups" => {
             use gentle_protocol::gene_set_background::GeneSetBackgroundSource;
@@ -44593,7 +44660,7 @@ fn parse_gene_sets_command(tokens: &[String]) -> Result<ShellCommand, String> {
             })
         }
         other => Err(format!(
-            "Unknown gene-sets subcommand '{other}' (expected resolve, check-background, compare-groups, produce, create-pool, promoter-cohort, or regulatory-partner-screen)"
+            "Unknown gene-sets subcommand '{other}' (expected resolve, check-background, compare-groups, heatmap, gene-heatmap, expression-map, probe-transcripts, probe-junctions, compare-junctions, produce, create-pool, promoter-cohort, or regulatory-partner-screen)"
         )),
     }
 }
@@ -68352,6 +68419,13 @@ fn execute_op_command(
             return Ok(ShellRunResult {
                 state_changed: false,
                 output: json!({"result":{"gene_set_background":report}}),
+            });
+        }
+        Operation::InspectJunctionComparison { request } => {
+            let report = engine.inspect_junction_comparison(request).map_err(|e| e.to_string())?;
+            return Ok(ShellRunResult {
+                state_changed: false,
+                output: json!({"result":{"junction_comparison":report}}),
             });
         }
         Operation::InspectProbeJunctions { seq_id, request, junction_report, reference_fasta } => {

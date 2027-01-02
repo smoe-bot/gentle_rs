@@ -2264,6 +2264,7 @@ fn smoke_command_override(path: &str) -> Option<&'static str> {
         "gene-sets check-background" => {
             Some("gene-sets check-background resolution:list resolution:background")
         }
+        "gene-sets compare-junctions" => Some("gene-sets compare-junctions --gene-id G --assembly asm --reference-fasta genome.fa --report A a.json --report B b.json"),
         "gene-sets heatmap" => Some("gene-sets heatmap --report A a.json --report B b.json"),
         "gene-sets gene-heatmap" => Some("gene-sets gene-heatmap --report A a.json --report B b.json --group Target"),
         "gene-sets compare-groups" => {
@@ -23001,6 +23002,30 @@ fn expression_base(path: &str) -> String {
     };
     format!("{path} demo --group Target --column A --probe-audit {}{extra}",
         quote_shell_arg(&audit))
+}
+
+#[test]
+fn g22_shell_preserves_report_order_and_rejects_ambiguous_inputs() {
+    let base = "gene-sets compare-junctions --gene-id G --assembly asm --reference-fasta genome.fa";
+    let path = "local folder/assay's report.json";
+    let line = format!("{base} --report B {} --report A a.json", quote_shell_arg(path));
+    let command = parse_shell_line(&line).unwrap();
+    assert!(!command.is_state_mutating());
+    let ShellCommand::Op { payload } = command else { panic!("expected operation") };
+    let wire = serde_json::from_str::<Value>(&payload).unwrap();
+    let req = &wire["InspectJunctionComparison"]["request"];
+    assert_eq!(req["format"], "json");
+    assert_eq!(req["reports"][0]["label"], "B");
+    assert_eq!(req["reports"][0]["path"], path);
+    assert_eq!(req["reports"][1]["label"], "A");
+    for bad in [
+        base.to_string(), line.replace("--assembly asm", ""), line.replace("--gene-id G", ""),
+        line.replace("--reference-fasta genome.fa", ""), format!("{line} --assembly other"),
+        format!("{line} --report B b.json"), format!("{line} --report C a.json"),
+        format!("{line} --report X"), format!("{line} --format csv"), format!("{line} --range 1..10"),
+    ] {
+        assert!(parse_shell_line(&bad).is_err(), "{bad}");
+    }
 }
 
 #[test]

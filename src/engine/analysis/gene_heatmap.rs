@@ -20,6 +20,8 @@ mod expression_map;
 mod probe_transcripts;
 #[path = "probe_junctions.rs"]
 mod probe_junctions;
+#[path = "junction_comparison.rs"]
+mod junction_comparison;
 #[cfg(test)]
 #[path = "gene_heatmap_tests.rs"]
 mod tests;

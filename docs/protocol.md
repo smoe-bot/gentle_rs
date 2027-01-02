@@ -4269,6 +4269,75 @@ library size and do not establish which transcript was expressed. The
 overlay belongs to the live matrix, not a saved project or new report.
 G17/G19 commands and serialization are unchanged.
 
+### RNA junction comparison G22
+
+`gene-sets compare-junctions` and MCP `op` return
+`result.junction_comparison` (`gentle.junction_comparison.v1`).
+Example MCP arguments with illustrative local paths:
+
+```json
+{
+  "confirm": true,
+  "operation": {
+    "InspectJunctionComparison": {
+      "request": {
+        "gene_id": "G", "assembly": "asm", "reference_fasta": "genome.fa",
+        "reports": [
+          {"label": "first", "path": "run 1/report.json"},
+          {"label": "repeat", "path": "run 2/report.json"}
+        ],
+        "format": "json"
+      }
+    }
+  }
+}
+```
+
+**Scope and identity.** Supply 1 to 16 distinct, labelled, completed J1
+reports. One is enough for a within-report comparison. Use the same
+[report, artifact and full FASTA checks as G19](#probe-junction-evidence-g19)
+without a project window. Read only the explicit reference and J1 bundles,
+not the paths to their original reads, manifests or annotations. Reject
+duplicate report bindings, empty J1 catalogs, any reference mismatch or
+off-contig exon edge, and an empty union of eligible events. An invalid
+input fails the comparison, not just its column.
+
+Rows are the union of skips with records and an assessable
+`bound_gene_models` source for the exact gene. Neither an exact transcript
+match nor an array probe is required. Match full J1 IDs (assembly, raw
+reference SHA-256, exact contig and both endpoints); do not merge nearby
+events. Sort by contig, start and end. For `skipped_interval_0based`
+`[lo,end)`, `exon_edges_1based` is `[lo,end+1]` in genomic order.
+The recorded orientation, if available, belongs to the source, not the
+join key. This compares geometry, not annotation-release equivalence.
+
+**Columns and missingness.** Each row's `cells` aligns with `columns`.
+The zero-based `source_index` selects a report in request order. Within
+each report show the report total, libraries from saved denominators,
+then cDNA preparations and biological samples represented in the selected
+groups, sorted by ID within each dimension. Group identity is local to
+the report and dimension. Never pool counts or infer independence from
+labels. Matching S1 report hashes trigger an explicit warning; different
+hashes do not prove independent input. Library denominators describe the
+source, not junction-specific coverage. No normalization is performed.
+
+| Cell status | Meaning |
+|---|---|
+| `recorded` | Report or group support exists. D and P are the disjoint definite and possible-only record counts, each including all four flank-quality classes. A partition can be zero. |
+| `no_group_support_row` | The skip is supported, but J1 has no row for this group. |
+| `not_observed_in_report` | J1 has an assessable source for this gene and contig, but no such exact skip. Not evidence of absence. |
+| `not_assessable` | No comparable gene context on this contig, or this skip lacks eligible support for the requested gene. |
+
+Only `recorded` has counts. Missing counts are JSON `null`, blank TSV
+fields and labelled neutral SVG cells. JSON includes J1 bindings and
+counts, source hashes and saved recurrence policies, not a new recurrence
+assessment. Optional `format` is `json` (default), `tsv` (long rows with
+flank partitions and provenance) or `svg` (D/P matrix). MCP keeps the
+structured data alongside the requested projection; the CLI prints that
+projection directly. Limits: 200,000 input junctions, 512 columns,
+100,000 cells and 64 MB per TSV or SVG. No new alignment, statistics,
+isoform-expression or differential-splicing conclusion; no project writes.
+
 ### Sequence collection subjects
 
 Gene sets are one source of a broader protocol subject: an auditable collection

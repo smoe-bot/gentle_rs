@@ -14,7 +14,7 @@ mod display;
 #[path = "probe_junctions_tests.rs"]
 mod tests;
 
-fn bound_gene(source: &crate::engine::ObservedJunctionSourceAssessment, gene: &str) -> bool {
+pub(super) fn bound_gene(source: &crate::engine::ObservedJunctionSourceAssessment, gene: &str) -> bool {
     source.gene_id.as_deref() == Some(gene)
         && source.reason == "bound_gene_models"
         && source.relation != "not_assessable"

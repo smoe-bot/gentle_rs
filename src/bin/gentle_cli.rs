@@ -718,6 +718,10 @@ fn load_state(path: &str) -> Result<ProjectState, String> {
 }
 
 fn shell_text_projection(value: &serde_json::Value) -> Option<&str> {
+    let comparison = &value["result"]["junction_comparison"];
+    if comparison["schema"] == gentle::engine::JUNCTION_COMPARISON_SCHEMA {
+        return comparison["tsv"].as_str().or_else(|| comparison["svg"].as_str());
+    }
     let junctions = &value["result"]["probe_junctions"];
     if junctions["schema"] == gentle::engine::PROBE_JUNCTION_SCHEMA {
         return junctions["tsv"].as_str().or_else(|| junctions["svg"].as_str());
@@ -2912,6 +2916,20 @@ mod tests {
             args.extend(["--report".to_owned(), input.label, input.path]);
         }
         (state, args)
+    }
+
+    #[test]
+    fn g22_cli_projects_only_a_typed_comparison_export() {
+        let mut out = serde_json::json!({"result":{"junction_comparison":{"schema":"gentle.junction_comparison.v1","rows":[]}}});
+        assert!(shell_text_projection(&out).is_none());
+        for (format, value) in [("tsv", "report\tunit\n"), ("svg", "<svg/>")] {
+            out["result"]["junction_comparison"][format] = serde_json::json!(value);
+            assert_eq!(shell_text_projection(&out), Some(value));
+            out["result"]["junction_comparison"][format] = serde_json::Value::Null;
+        }
+        out["result"]["junction_comparison"]["schema"] = serde_json::json!("gentle.probe_junctions.v1");
+        out["result"]["junction_comparison"]["tsv"] = serde_json::json!("unrelated");
+        assert!(shell_text_projection(&out).is_none());
     }
 
     #[test]

@@ -1,5 +1,14 @@
 # GENtle Changelog
 
+## 2027-01-02 - Compare recorded RNA junctions across libraries and samples
+
+- [G22](protocol.md#rna-junction-comparison-g22) adds read-only
+  `gene-sets compare-junctions` and MCP `InspectJunctionComparison`.
+  Compare exact physical skips across saved J1 reports without a loaded
+  locus or array. JSON, TSV and SVG keep report, library, cDNA preparation
+  and biological sample counts separate and distinguish missing evidence
+  from zero. [Offline checks](gene_set_retrieval_producers_plan.md#g22-offline-acceptance) pending.
+
 ## 2027-01-02 - Follow observed RNA junctions on the DNA map
 
 - [G21](protocol.md#rna-splice-track-g21) draws interactive splice arcs

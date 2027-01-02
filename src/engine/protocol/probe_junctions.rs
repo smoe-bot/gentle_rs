@@ -39,12 +39,19 @@ impl ProbeJunctionEvidence {
     /// Definite and possible-only J1 records across the four disjoint flank
     /// classes. Never sum groups, probes or array contrasts.
     pub fn record_counts(&self) -> (usize, usize) {
+        self.support.record_counts()
+    }
+}
+
+impl ObservedJunctionSupportCounts {
+    /// Total the disjoint flank classes within each certainty, not between groups.
+    pub fn record_counts(&self) -> (usize, usize) {
         let total = |c: &ObservedQualifiedCounts| {
             c.qualified_only + c.insufficient_only + c.unassessed_only + c.mixed
         };
         (
-            total(&self.support.definite),
-            total(&self.support.possible_only),
+            total(&self.definite),
+            total(&self.possible_only),
         )
     }
 }

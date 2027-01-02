@@ -227,6 +227,107 @@ fn cd274_like_search(
 }
 
 #[test]
+fn g22_synthetic_cd274_groups_keep_missing_rows_and_certainties_separate() {
+    use crate::engine::{
+        JunctionComparisonRequest, JunctionComparisonStatus, JunctionComparisonUnit as Unit,
+    };
+    use gentle_protocol::gene_set_heatmap::{HeatmapFormat, HeatmapInput};
+
+    let td = tempfile::tempdir().unwrap();
+    let mut request = JunctionComparisonRequest {
+        gene_id: "synthetic_cd274_gene".into(),
+        assembly: "synthetic_cd274_like_v1".into(),
+        reference_fasta: String::new(),
+        reports: Vec::new(),
+        format: HeatmapFormat::Tsv,
+    };
+    for (label, incomplete) in [("complete", false), ("limited", true)] {
+        let root = td.path().join(label);
+        fs::create_dir(&root).unwrap();
+        let (e, r) = cd274_like(&root, incomplete);
+        request.reference_fasta = r.reference_sequence.as_ref().unwrap().file.path.clone();
+        let path = Path::new(&r.output_dir).join("report.json");
+        e.assess_observed_splice_junctions(r, &mut |_| true)
+            .unwrap();
+        request.reports.push(HeatmapInput {
+            label: label.into(),
+            path: path.display().to_string(),
+        });
+    }
+    let report = GentleEngine::new()
+        .inspect_junction_comparison(&request)
+        .unwrap();
+    let row = report
+        .rows
+        .iter()
+        .find(|r| r.skipped_interval_0based == [5_466_826, 5_468_192])
+        .unwrap();
+    assert_eq!(row.exon_edges_1based, [5_466_826, 5_468_193]);
+    assert!(
+        report
+            .sources
+            .iter()
+            .all(|s| s.sample_manifest_sha256.is_some())
+    );
+    for i in 0..2 {
+        let column = |unit, id: Option<&str>| {
+            report
+                .columns
+                .iter()
+                .position(|c| c.source_index == i && c.unit == unit && c.id.as_deref() == id)
+                .unwrap()
+        };
+        for (unit, id, n) in [
+            (Unit::Report, None, 7),
+            (Unit::Library, Some("L0"), 3),
+            (Unit::Library, Some("L1"), 1),
+            (Unit::Library, Some("L2"), 3),
+            (Unit::CdnaPrep, Some("prep0_sample0"), 3),
+            (Unit::CdnaPrep, Some("prep1_sample0"), 3),
+            (Unit::BiologicalSample, Some("sample0"), 6),
+            (Unit::BiologicalSample, Some("sample1"), 1),
+        ] {
+            let counts = row.cells[column(unit, id)].counts.as_ref().unwrap();
+            let expected = if i == 0 { (n, 0) } else { (0, n) };
+            assert_eq!(
+                (counts.definite_records, counts.possible_only_records),
+                expected
+            );
+            assert_eq!(
+                (
+                    counts.flanks.definite.qualified_only,
+                    counts.flanks.possible_only.qualified_only
+                ),
+                expected
+            );
+        }
+        let missing = column(Unit::Library, Some("L3"));
+        assert!(report.columns[missing].library_denominator.is_some());
+        assert_eq!(
+            row.cells[missing].status,
+            JunctionComparisonStatus::NoGroupSupportRow
+        );
+        assert!(row.cells[missing].counts.is_none());
+    }
+    let tsv = report.tsv.unwrap();
+    let mut reader = csv::ReaderBuilder::new()
+        .delimiter(b'\t')
+        .from_reader(tsv.as_bytes());
+    assert_eq!(reader.headers().unwrap().len(), 32);
+    let records = reader
+        .records()
+        .map(Result::unwrap)
+        .filter(|r| &r[7] == row.junction_id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(records.len(), report.columns.len());
+    let missing = records.iter().find(|r| &r[10] == "L3").unwrap();
+    assert_eq!(&missing[11], "no_group_support_row");
+    assert!(missing.iter().skip(13).take(10).all(str::is_empty));
+    assert!(!missing[23].is_empty());
+    assert_eq!((&records[0][13], &records[0][14]), ("7", "0"));
+}
+
+#[test]
 fn junction_assessment_synthetic_cd274_like_3130_not_real_rna_evidence() {
     for (declared_complete, limitations, complete) in [
         (true, "", true),

@@ -19,11 +19,11 @@ Planning estimate v2 adds hands-on, unattended and elapsed ranges, explicit lega
 
 | Adapter | prominent | shell-only | gap |
 |---|---:|---:|---:|
-| GUI | 78 | 901 | 0 |
-| gentle_cli | 545 | 446 | 0 |
-| MCP | 256 | 612 | 41 |
-| JS | 41 | 754 | 59 |
-| Lua | 40 | 755 | 59 |
+| GUI | 78 | 903 | 0 |
+| gentle_cli | 546 | 447 | 0 |
+| MCP | 257 | 613 | 41 |
+| JS | 41 | 756 | 59 |
+| Lua | 40 | 757 | 59 |
 | ClawBio | 0 | 0 | 0 |
 
 ## Glossary Commands
@@ -290,6 +290,7 @@ Planning estimate v2 adds hands-on, unattended and elapsed ranges, explicit lega
 | gene-sets expression-map | glossary-command | absent | shell-only | prominent | prominent | shell-only | shell-only | n/a | ClawBio: ClawBio exposes curated skill intents rather than raw glossary command rows. |
 | gene-sets probe-transcripts | glossary-command | absent | prominent | prominent | prominent | shell-only | shell-only | n/a | ClawBio: ClawBio exposes curated skill intents rather than raw glossary command rows. |
 | gene-sets probe-junctions | glossary-command | absent | prominent | prominent | prominent | shell-only | shell-only | n/a | ClawBio: ClawBio exposes curated skill intents rather than raw glossary command rows. |
+| gene-sets compare-junctions | glossary-command | absent | shell-only | prominent | prominent | shell-only | shell-only | n/a | ClawBio: ClawBio exposes curated skill intents rather than raw glossary command rows. |
 | gene-sets promoter-cohort | glossary-command | absent | shell-only | prominent | shell-only | shell-only | shell-only | n/a | ClawBio: ClawBio exposes curated skill intents rather than raw glossary command rows. |
 | gene-sets regulatory-partner-screen | glossary-command | absent | prominent | prominent | shell-only | shell-only | shell-only | n/a | ClawBio: ClawBio exposes curated skill intents rather than raw glossary command rows. |
 | gene-sets create-pool | glossary-command | absent | prominent | prominent | shell-only | shell-only | shell-only | n/a | ClawBio: ClawBio exposes curated skill intents rather than raw glossary command rows. |
@@ -804,6 +805,7 @@ Planning estimate v2 adds hands-on, unattended and elapsed ranges, explicit lega
 | InspectGeneExpressionMap | engine-operation | absent | shell-only | shell-only | shell-only | shell-only | shell-only | n/a | ClawBio: ClawBio exposes curated skill intents rather than raw engine operation rows. |
 | InspectProbeTranscriptMatrix | engine-operation | absent | shell-only | shell-only | shell-only | shell-only | shell-only | n/a | ClawBio: ClawBio exposes curated skill intents rather than raw engine operation rows. |
 | InspectProbeJunctions | engine-operation | absent | shell-only | shell-only | shell-only | shell-only | shell-only | n/a | ClawBio: ClawBio exposes curated skill intents rather than raw engine operation rows. |
+| InspectJunctionComparison | engine-operation | absent | shell-only | shell-only | shell-only | shell-only | shell-only | n/a | ClawBio: ClawBio exposes curated skill intents rather than raw engine operation rows. |
 | InspectRegulatoryPartnerScreen | engine-operation | absent | shell-only | shell-only | shell-only | shell-only | shell-only | n/a | ClawBio: ClawBio exposes curated skill intents rather than raw engine operation rows. |
 | CreateGeneSetPool | engine-operation | absent | shell-only | shell-only | shell-only | shell-only | shell-only | n/a | ClawBio: ClawBio exposes curated skill intents rather than raw engine operation rows. |
 | CreateGeneSetArrangement | engine-operation | absent | shell-only | shell-only | shell-only | shell-only | shell-only | n/a | ClawBio: ClawBio exposes curated skill intents rather than raw engine operation rows. |

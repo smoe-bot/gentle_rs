@@ -52,6 +52,7 @@ fn preserves_operation_project_content(op: &Operation) -> bool {
             | Operation::InspectGeneExpressionMap { .. }
             | Operation::InspectProbeTranscriptMatrix { .. }
             | Operation::InspectProbeJunctions { .. }
+            | Operation::InspectJunctionComparison { .. }
             | Operation::PreviewRestrictionDigestGel { .. }
             | Operation::PlanSynonymousRestriction { .. }
             | Operation::PlanDnaSequenceDesign { .. }
@@ -130,6 +131,7 @@ pub(crate) fn operation_approval_policy(op: &Operation) -> Option<OperationAppro
         | Operation::InspectGeneExpressionMap { .. }
         | Operation::InspectProbeTranscriptMatrix { .. }
         | Operation::InspectProbeJunctions { .. }
+        | Operation::InspectJunctionComparison { .. }
         | Operation::InspectProductPrimerPair { .. }
         | Operation::InspectSequenceMapComparison { .. }
         | Operation::PreviewRestrictionDigestGel { .. } => {

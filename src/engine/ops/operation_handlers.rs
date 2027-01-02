@@ -41739,6 +41739,7 @@ impl GentleEngine {
             gene_expression_map: None,
             probe_transcript_matrix: None,
             probe_junctions: None,
+            junction_comparison: None,
             gene_set_promoter_cohort: None,
             gene_locus_evidence_preparation: None,
             collection_operation: None,
@@ -46179,6 +46180,9 @@ impl GentleEngine {
                 }
                 Operation::InspectGeneExpressionMap { seq_id, request } => {
                     result.gene_expression_map = Some(Box::new(self.inspect_gene_expression_map(&seq_id, &request)?));
+                }
+                Operation::InspectJunctionComparison { request } => {
+                    result.junction_comparison = Some(Box::new(self.inspect_junction_comparison(&request)?));
                 }
                 Operation::InspectProbeJunctions { seq_id, request, junction_report, reference_fasta } => {
                     result.probe_junctions = Some(Box::new(self.inspect_probe_junctions(

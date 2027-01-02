@@ -20,6 +20,7 @@ These topic links do not imply identical feature coverage across interfaces.
     - `gene-sets expression-map SEQ_ID (--comparison PATH | --report LABEL PATH --report LABEL PATH [--report LABEL PATH ...]) --group LABEL --probe-audit JSON_OR_@FILE --column LABEL [--column LABEL ...] [--range START..END] [--scale-max N] [--format json|tsv|svg]`
     - `gene-sets probe-transcripts SEQ_ID (--comparison PATH | --report LABEL PATH --report LABEL PATH [--report LABEL PATH ...]) --group LABEL --probe-audit JSON_OR_@FILE --column LABEL [--column LABEL ...] [--scale-max N] [--format json|tsv|svg]`
     - `gene-sets probe-junctions SEQ_ID (--comparison PATH | --report LABEL PATH --report LABEL PATH [--report LABEL PATH ...]) --group LABEL --probe-audit JSON_OR_@FILE --column LABEL [--column LABEL ...] --junction-report PATH --reference-fasta PATH [--scale-max N] [--format json|tsv|svg]`
+    - `gene-sets compare-junctions --gene-id ID --assembly ID --reference-fasta PATH --report LABEL PATH [--report LABEL PATH ...] [--format json|tsv|svg]`
     - `gene-sets compare-groups FOREGROUND BACKGROUND --group LABEL SOURCE [--group LABEL SOURCE ...] [--enrichment hypergeometric-bh] [--format json|tsv]`
     - `gene-sets compare-groups FOREGROUND BACKGROUND --group-catalog FILE --member-kind gene_id|symbol --provider-id ID --provider-version VERSION [--list-id ID ...] [--genome ID] [--enrichment hypergeometric-bh] [--format json|tsv]`
     - `gene-sets produce direct-list --cache CACHE.json_or_tsv [--query LIST_ID] [--genome GENOME_ID] [--provider-id ID] [--provider-version VERSION] [--cache-version VERSION] [--organism NAME|--taxon-id N|--namespace NAMESPACE] [--output OUTPUT.json]`
@@ -453,6 +454,28 @@ These topic links do not imply identical feature coverage across interfaces.
     array contrasts. Never sum counts across rows sharing a junction ID.
     No isoform expression or unique probe binding follows from agreement.
     See [G19 and MCP](../protocol.md#probe-junction-evidence-g19).
+- `gene-sets compare-junctions --gene-id ID --assembly ID --reference-fasta PATH --report LABEL PATH [--report LABEL PATH ...] [--format json|tsv|svg]`
+  - Which libraries recorded reads across the **same two exon boundaries**?
+    Supply one or more completed local J1 reports with their artifacts.
+    No project sequence, array probe or alignment input is needed. Example
+    with illustrative IDs and paths; use the exact gene and assembly in J1:
+
+    ```sh
+    gentle_cli gene-sets compare-junctions --gene-id G --assembly asm \
+      --reference-fasta genome.fa --report first "run 1/report.json" \
+      --report repeat "run 2/report.json" --format svg > junctions.svg
+    ```
+
+    Each row is a physical splice junction, even if no array probe covers
+    it. Each report starts with all its supporting records, followed by
+    the recorded groups. Without a sample manifest, only the report total
+    is available. D counts definite reads; P counts possible-only reads.
+    A read can contribute to the report, a library, a cDNA preparation
+    and a sample. **Do not add those columns.**
+
+    Omit `--format` for JSON. Use `--format tsv` for one line per cell,
+    including flank quality and source hashes. A blank count or an NA tile
+    does not mean zero reads. See [missing values and MCP](../protocol.md#rna-junction-comparison-g22).
 - `gene-sets produce direct-list --cache CACHE.json_or_tsv [--query LIST_ID] [--genome GENOME_ID] [--provider-id ID] [--provider-version VERSION] [--cache-version VERSION] [--organism NAME|--taxon-id N|--namespace NAMESPACE] [--filter FIELD=VALUE] [--output OUTPUT.json]`
   - Reads a local direct gene-list cache and emits a
     `gentle.gene_set_resolution.v1` report with

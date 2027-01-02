@@ -1,9 +1,11 @@
-//! G19 intake: verify the entire J1 bundle and the DNA visible in the G17 window.
+//! Shared G19/G22 intake: verify complete J1 bundles against the exact local FASTA.
 use super::*;
 use gentle_protocol::gene_expression_map::GeneExpressionMapReport;
 
 pub(crate) struct VerifiedProbeEvidence {
     pub binding: ObservedSpliceJunctionResultBinding,
+    pub s1_report_sha256: String,
+    pub sample_manifest_sha256: Option<String>,
     pub assessment_sha256: String,
     pub fasta_sha256: String,
     pub counts: ObservedJunctionAssessmentCounts,
@@ -20,21 +22,46 @@ fn reference_digest(
     chromosome: &str,
     dna_sha256: &str,
 ) -> Result<String, EngineError> {
+    if start == 0 || start > end || !matches!(strand, '+' | '-') {
+        return Err(bad("probe_junctions_anchor"));
+    }
+    let mut window = Vec::new();
+    let (digest, _) = scan_reference(raw, |name, offset, line| {
+        if name == chromosome {
+            let lo = offset.max(start - 1);
+            let hi = (offset + line.len()).min(end);
+            if lo < hi {
+                window.extend_from_slice(&line[lo - offset..hi - offset]);
+            }
+        }
+    })?;
+    window.make_ascii_uppercase();
+    if strand == '-' {
+        window = bio::alphabets::dna::revcomp(&window);
+    }
+    if window.len() != end - start + 1
+        || crate::digest_utils::sha256_prefixed_bytes(&window) != dna_sha256
+    {
+        return Err(bad("probe_junctions_reference_window_mismatch"));
+    }
+    Ok(digest)
+}
+
+fn scan_reference(
+    raw: &str,
+    mut visit: impl FnMut(&str, usize, &[u8]),
+) -> Result<(String, BTreeMap<String, usize>), EngineError> {
     let path = publication::raw_path(raw)?;
     let before = regular(path)?;
     if before.len() > 64_000_000_000 {
         return Err(bad("probe_junctions_reference_budget"));
     }
-    if start == 0 || start > end || !matches!(strand, '+' | '-') {
-        return Err(bad("probe_junctions_anchor"));
-    }
     let mut reader = BufReader::new(fs::File::open(path).map_err(|e| bad(e.to_string()))?);
     let mut hash = Context::new(&SHA256);
-    let mut seen = BTreeSet::new();
+    let mut lengths = BTreeMap::new();
     let mut names = 0usize;
     let mut offset = 0usize;
-    let mut selected = false;
-    let mut window = Vec::new();
+    let mut contig = String::new();
     let mut raw_line = Vec::new();
     let mut bytes = 0u64;
     loop {
@@ -58,6 +85,9 @@ fn reference_digest(
             raw_line.pop();
         }
         if let Some(header) = raw_line.strip_prefix(b">") {
+            if !contig.is_empty() {
+                lengths.insert(std::mem::take(&mut contig), offset);
+            }
             let name = std::str::from_utf8(header)
                 .ok()
                 .and_then(|h| h.split_ascii_whitespace().next())
@@ -65,15 +95,15 @@ fn reference_digest(
             names += name.len();
             if name.len() > 4096
                 || names > 8_000_000
-                || seen.len() >= 100_000
-                || !seen.insert(name.to_owned())
+                || lengths.len() >= 100_000
+                || lengths.contains_key(name)
             {
                 return Err(bad("probe_junctions_reference_header"));
             }
-            selected = name == chromosome;
+            contig.push_str(name);
             offset = 0;
         } else {
-            if seen.is_empty()
+            if contig.is_empty()
                 || raw_line.is_empty()
                 || !raw_line
                     .iter()
@@ -81,18 +111,15 @@ fn reference_digest(
             {
                 return Err(bad("probe_junctions_reference_sequence"));
             }
-            if selected {
-                let next = offset
-                    .checked_add(raw_line.len())
-                    .ok_or_else(|| bad("probe_junctions_reference_length"))?;
-                let lo = offset.max(start - 1);
-                let hi = next.min(end);
-                if lo < hi {
-                    window.extend_from_slice(&raw_line[lo - offset..hi - offset]);
-                }
-                offset = next;
-            }
+            let next = offset
+                .checked_add(raw_line.len())
+                .ok_or_else(|| bad("probe_junctions_reference_length"))?;
+            visit(&contig, offset, &raw_line);
+            offset = next;
         }
+    }
+    if !contig.is_empty() {
+        lengths.insert(contig, offset);
     }
     let after = regular(path)?;
     let opened = reader
@@ -106,19 +133,19 @@ fn reference_digest(
     {
         return Err(bad("probe_junctions_reference_changed"));
     }
-    window.make_ascii_uppercase();
-    if strand == '-' {
-        window = bio::alphabets::dna::revcomp(&window);
-    }
-    if window.len() != end - start + 1
-        || crate::digest_utils::sha256_prefixed_bytes(&window) != dna_sha256
-    {
-        return Err(bad("probe_junctions_reference_window_mismatch"));
-    }
-    Ok(format!("sha256:{}", input::hex(hash.finish().as_ref())))
+    Ok((
+        format!("sha256:{}", input::hex(hash.finish().as_ref())),
+        lengths,
+    ))
 }
 
 impl GentleEngine {
+    pub(crate) fn junction_reference_index(
+        raw: &str,
+    ) -> Result<(String, BTreeMap<String, usize>), EngineError> {
+        scan_reference(raw, |_, _, _| {})
+    }
+
     /// Revalidate the snapshot before publishing an interactive map, without
     /// reopening the original array reports or requiring an engine read lock.
     #[cfg(feature = "desktop-gui")]
@@ -151,6 +178,22 @@ impl GentleEngine {
         path: &str,
         fasta: &str,
         map: &GeneExpressionMapReport,
+    ) -> Result<VerifiedProbeEvidence, EngineError> {
+        Self::verified_junction_evidence(path, &map.genome_id, || {
+            reference_digest(
+                fasta,
+                map.anchor_1based,
+                map.anchor_strand,
+                &map.chromosome,
+                &map.dna_sha256,
+            )
+        })
+    }
+
+    pub(crate) fn verified_junction_evidence(
+        path: &str,
+        assembly: &str,
+        digest: impl FnOnce() -> Result<String, EngineError>,
     ) -> Result<VerifiedProbeEvidence, EngineError> {
         let report = Self::inspect_observed_splice_junctions(
             path,
@@ -193,14 +236,8 @@ impl GentleEngine {
             return Err(bad("probe_junctions_no_j1_id_to_verify_reference"));
         }
         let reference = s1::ReferenceBinding {
-            assembly: map.genome_id.clone(),
-            fasta_sha256: reference_digest(
-                fasta,
-                map.anchor_1based,
-                map.anchor_strand,
-                &map.chromosome,
-                &map.dna_sha256,
-            )?,
+            assembly: assembly.to_owned(),
+            fasta_sha256: digest()?,
         };
         let mut seen = BTreeSet::new();
         for row in &data.junctions {
@@ -226,8 +263,11 @@ impl GentleEngine {
                 return Err(bad("probe_junctions_invalid_j1_row"));
             }
         }
+        let ObservedJunctionSource::S1Report { result, .. } = report.request.source;
         Ok(VerifiedProbeEvidence {
             binding,
+            s1_report_sha256: result.report_content_sha256,
+            sample_manifest_sha256: report.request.sample_manifest.map(|file| file.sha256),
             assessment_sha256: a.sha256.clone(),
             fasta_sha256: reference.fasta_sha256,
             counts,

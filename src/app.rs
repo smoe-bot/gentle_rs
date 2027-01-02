@@ -12879,6 +12879,7 @@ Error: `{err}`"
                 gene_expression_map: None,
                 probe_transcript_matrix: None,
                 probe_junctions: None,
+                junction_comparison: None,
                 gene_set_promoter_cohort: None,
                 collection_operation: None,
                 collection_restriction_site_scan: None,

@@ -1478,6 +1478,28 @@ new alignments or array analysis.
    project hashes before/after, authentic coverage and native Windows
    separately.
 
+## G22 Offline Acceptance
+
+**Pending (Main thread).** Record the SHA, platform and build. Require
+11 named passes: `cargo test --locked --offline --lib g22_` (8 engine,
+1 shell, 1 MCP) and `cargo test --locked --offline --bin gentle_cli g22_`
+(1 CLI). Recheck G19, J1, the glossary and capability/parity projections.
+Keep native Windows and authentic-data gaps separate.
+
+1. With an empty project, compare [CLI and MCP](protocol.md#rna-junction-comparison-g22)
+   in all three formats. Check report order, IDs, SHA-256 bindings,
+   exon edges, record and flank partitions against each saved J1 assessment.
+   Verify unchanged project and input hashes. No network or new alignments.
+2. On the synthetic CD274-like skip `[5466826,5468192)`, expect exon
+   bases 5466826 and 5468193. Compare complete and limited searches.
+   Libraries L0/L1/L2 have 3/1/3 records in different certainty columns;
+   L3 has a denominator but no support row for this skip. Require NA,
+   not an inferred zero. Keep sample and preparation counts separate.
+   This fixture is not evidence about real samples.
+3. Check one-base shifts, unbound genes, a report without a manifest
+   and two reports sharing an S1 source. Refuse an altered FASTA,
+   a different assembly or a tampered second bundle without partial output.
+
 ## Accepted Design
 
 ### Producers Stay Above Resolution
