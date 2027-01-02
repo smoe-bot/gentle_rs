@@ -9,11 +9,42 @@ use gentle_protocol::nanostructure::{
     NanostructureStrandRole, PersistNanostructureScaffoldAssociationRequest,
 };
 
+#[derive(Clone, PartialEq, Eq)]
+struct InspectorInputs {
+    path: String,
+    format: NanostructureFormatHint,
+    binding: Option<(String, NanostructureScaffoldOrientation, String)>,
+}
+
+impl NanostructureInspectorState {
+    fn inputs(&self) -> InspectorInputs {
+        InspectorInputs {
+            path: self.path.trim().into(),
+            format: self.format,
+            binding: self.preview_scaffold_binding.then(|| (
+                self.scaffold_sequence_id.trim().into(),
+                self.scaffold_orientation,
+                self.scaffold_start_offset_0based.trim().into(),
+            )),
+        }
+    }
+
+    fn review_current(&mut self) -> bool {
+        if self.inspected_inputs.as_ref() != Some(&self.inputs()) {
+            self.inspected_inputs = None;
+            self.approve_current_preview = false;
+            return false;
+        }
+        true
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct NanostructureInspectorState {
     pub(super) open: bool,
     path: String,
     format: NanostructureFormatHint,
+    inspected_inputs: Option<InspectorInputs>,
     report: Option<NanostructureDesignReport>,
     reference: Option<NanostructureDesignReport>,
     status: String,
@@ -34,6 +65,7 @@ impl Default for NanostructureInspectorState {
             open: false,
             path: String::new(),
             format: NanostructureFormatHint::Auto,
+            inspected_inputs: None,
             report: None,
             reference: None,
             status: String::new(),
@@ -129,6 +161,11 @@ impl GENtleApp {
 
         let report = self.nanostructure_inspector.report.clone();
         if let Some(report) = report {
+            let current = self.nanostructure_inspector.review_current();
+            if !current {
+                ui.strong("Inputs changed. Inspect again before approval.");
+                ui.label(format!("Previous report: {}", report.source.path));
+            }
             ui.separator();
             egui::ScrollArea::vertical().show(ui, |ui| {
                 self.render_nanostructure_summary(ui, &report);
@@ -145,7 +182,9 @@ impl GENtleApp {
                     ui.add_space(6.0);
                     render_nanostructure_scaffold_binding(ui, preview);
                     ui.add_space(6.0);
-                    self.render_nanostructure_association_controls(ui, &report);
+                    if current {
+                        self.render_nanostructure_association_controls(ui, &report);
+                    }
                 }
                 ui.add_space(6.0);
                 render_nanostructure_diagram(ui, &report);
@@ -200,6 +239,8 @@ impl GENtleApp {
                 self.inspect_nanostructure_from_panel();
             }
             if ui.button("Clear").clicked() {
+                self.nanostructure_inspector.inspected_inputs = None;
+                self.nanostructure_inspector.approve_current_preview = false;
                 self.nanostructure_inspector.reference = None;
                 self.nanostructure_inspector.report = None;
                 self.nanostructure_inspector.error = None;
@@ -312,6 +353,8 @@ impl GENtleApp {
     }
 
     fn inspect_nanostructure_from_panel(&mut self) {
+        self.nanostructure_inspector.inspected_inputs = None;
+        self.nanostructure_inspector.approve_current_preview = false;
         let Some(request) = self.nanostructure_inspection_request_from_panel() else {
             return;
         };
@@ -335,6 +378,7 @@ impl GENtleApp {
                         report.summary.strand_count,
                         report.summary.crossover_count
                     );
+                    self.nanostructure_inspector.inspected_inputs = Some(self.nanostructure_inspector.inputs());
                     self.nanostructure_inspector.report = Some(report);
                     self.nanostructure_inspector.approve_current_preview = false;
                     self.nanostructure_inspector.error = None;
@@ -451,6 +495,10 @@ impl GENtleApp {
     }
 
     fn persist_nanostructure_scaffold_association(&mut self, approved_preview_sha256: String) {
+        if !self.nanostructure_inspector.review_current() {
+            self.nanostructure_inspector.error = Some("Inspect again before approval.".into());
+            return;
+        }
         let Some(inspection) = self.nanostructure_inspection_request_from_panel() else {
             return;
         };
@@ -782,7 +830,15 @@ fn render_comparison(ui: &mut Ui, a: &NanostructureDesignReport, b: &Nanostructu
         for (ui, (title, report)) in cols.iter_mut().zip([("Reference", a), ("Inspected", b)]) {
             ui.strong(title);
             ui.label(&report.source.path);
+        }
+    });
+    ui.columns(2, |cols| {
+        for (ui, report) in cols.iter_mut().zip([a, b]) {
             ui.small(&report.source.raw_sha256);
+        }
+    });
+    ui.columns(2, |cols| {
+        for (ui, report) in cols.iter_mut().zip([a, b]) {
             let named = report.strands.iter().filter(|s| {
                 s.source_name.as_deref().is_some_and(|name| !name.trim().is_empty())
             }).count();
@@ -1073,6 +1129,29 @@ mod tests {
             gentle_protocol::nanostructure::NanostructureSequenceState::Assigned,
             gentle_protocol::nanostructure::NanostructureSequenceState::Unassigned
         );
+    }
+
+    #[test]
+    fn edited_inputs_revoke_approval_even_if_the_path_is_restored() {
+        let mut app = GENtleApp::default();
+        let path = format!("{}/test_files/fixtures/nanostructures/two_helix/two-helix.sc",
+            env!("CARGO_MANIFEST_DIR"));
+        app.nanostructure_inspector.path = path.clone();
+        app.inspect_nanostructure_from_panel();
+        let panel = &mut app.nanostructure_inspector;
+        assert!(panel.review_current());
+        panel.approve_current_preview = true;
+        panel.path.push_str(".other");
+        assert!(!panel.review_current());
+        assert!(!panel.approve_current_preview);
+        assert_eq!(panel.report.as_ref().unwrap().source.path, path);
+        panel.path = path;
+        assert!(!panel.review_current());
+        app.inspect_nanostructure_from_panel();
+        assert!(app.nanostructure_inspector.review_current());
+        assert!(!app.nanostructure_inspector.approve_current_preview);
+        app.nanostructure_inspector.preview_scaffold_binding = true;
+        assert!(!app.nanostructure_inspector.review_current());
     }
 
     #[test]
