@@ -92,3 +92,20 @@ fn g15_stopping_discards_staged_svg_and_existing_destinations_are_protected() {
     assert!(!staged.exists());
     assert!(view.status.contains("Choose a new SVG"));
 }
+
+#[test]
+fn g15_window_copy_preserves_scale_but_not_export_ownership() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut area = window(dir.path());
+    let original = area.expression_tracks.as_mut().unwrap();
+    original.scale = 2.5;
+    original.geometry = Some((10, 10, 400.0_f32.to_bits()));
+    let (tx, rx) = mpsc::channel();
+    original.pending = Some(Mutex::new(rx));
+    let copy = original.clone();
+    assert!(Arc::ptr_eq(&original.tracks, &copy.tracks));
+    assert_eq!(copy.scale, original.scale);
+    assert!(copy.geometry.is_none() && copy.bands.is_empty());
+    assert!(copy.pending.is_none());
+    assert!(tx.send(Err("original only".into())).is_ok());
+}
