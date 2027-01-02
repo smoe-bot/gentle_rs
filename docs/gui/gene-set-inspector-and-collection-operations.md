@@ -22,7 +22,7 @@ These topic links do not imply identical feature coverage across interfaces.
   the GUI should collect the collection operand, show per-member and aggregate
   readiness/errors/results, and call the same named operation or shell route
   that CLI/MCP/agent surfaces can invoke.
-- `Genome > Gene Set Inspector...` has six shared-engine modes:
+- `Genome > Gene Set Inspector...` has seven shared-engine modes:
   - `Resolve new set` authors catalog-group, explicit-member, local external
     mapping, genomic-neighbor, or deterministic-random sources
   - source-specific validation and shared genome/catalog/cache gates construct
@@ -287,6 +287,42 @@ These topic links do not imply identical feature coverage across interfaces.
     never a continuous measurement across the intervening sequence.
     [G10 navigation](../protocol.md#probe-navigation-g10) offers overlapping
     exon segments for inspection, not proof of transcript use or splicing.
+  - **RNA junctions** compares saved splice junctions without requiring a
+    gene set, array or loaded DNA. Enter the exact **Gene ID** and **Assembly**.
+    Choose the full uncompressed **Reference FASTA...** used by the reports.
+    Use **Add J1 reports...** to select one to 16 local `report.json` files
+    with their companion artifacts in place. Give each a distinct label,
+    adjust their order with **Up**, then select **Compare junctions**.
+  - Read across one row to follow an exact pair of exon bases (1-based,
+    genomic order). Choose **Reports**, **Libraries**, **cDNA preparations**
+    or **Biological samples**. A level without saved groups is disabled.
+    The same group name in two reports still represents two columns.
+    A warning flags reused S1 input. Do not sum columns or assume that
+    repeated support comes from independent samples.
+  - **D** means definite reads (teal); **P** means possible-only reads
+    (amber if no D). A white cell with zeros is a recorded partition.
+    Grey **NA / group** means there was no row for this group, **NA / context**
+    means the junction could not be assessed, and **Not observed** means
+    no exact skip in a comparable report. None establishes absence.
+  - Choose a flank class to display its D and P counts. **Min reads** applies
+    separately in each column. For example, set 3 reads in at least 2
+    columns to require two cells with 3 or more reads each, not 6 in total.
+    **Require D** counts only D toward the cutoff but still displays P.
+    The default shows all rows. With another filter active, 0 requires at
+    least one matching read. **Reset filters** restores the whole level.
+  - Select a cell for all flank classes, the saved orientation, any library
+    denominator and **Evidence and source files**. For a recorded cell,
+    **Find DNA windows** lists candidate linear sequences covering both
+    edges. Choose one to verify its bases and open the arc on the map.
+    **Fit both edges** restores the span after zooming. Click the arc or
+    **Back to junctions** to return to the same cell, clearing filters if
+    needed. **Dismiss** removes the arc. The intron is not selected.
+  - **Export all** writes the complete [G22 comparison](../protocol.md#rna-junction-comparison-g22)
+    as JSON, TSV or SVG, including hidden rows, levels and flank classes.
+    Choose a new filename. DNA navigation and export recheck the original
+    files. **Stop waiting** discards late results, including staged exports;
+    it need not interrupt a file read. **Change inputs** drops the live
+    comparison and its map links. Nothing is saved in the project.
   - `Regulatory partners` accepts anchor and partner motif queries, absolute
     thresholds, promoter geometry, a distance rule, and an optional persisted
     gene-set CUT&RUN support report. It dispatches the shared

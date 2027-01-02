@@ -375,6 +375,7 @@ impl ExpressionTracks {
             end_exclusive,
             expression: Some(self.clone()),
             splice: None,
+            junction: None,
             project: (engine.instance_id(), engine.execution_revision()),
             dna_sha256: self.dna_sha256.clone(),
             exon: None,

@@ -3101,7 +3101,7 @@
       {
          "aliases": ["gene_sets compare-junctions", "genesets compare-junctions"],
          "engine_operations": ["InspectJunctionComparison"],
-         "interfaces": ["cli-shell", "gui-shell", "cli-direct", "mcp-op"],
+         "interfaces": ["cli-shell", "gui-menu", "gui-shell", "cli-direct", "mcp-op"],
          "path": "gene-sets compare-junctions",
          "summary": "Compare saved RNA junction support by report, library, cDNA preparation and sample against one local reference. Keep missing counts distinct from zero. No array, new alignment or statistical test.",
          "usage": "gene-sets compare-junctions --gene-id ID --assembly ID --reference-fasta PATH --report LABEL PATH [--report LABEL PATH ...] [--format json|tsv|svg]"

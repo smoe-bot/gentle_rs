@@ -56,6 +56,7 @@ impl SpliceTrack {
             end_exclusive: tracks.anchor.end_1based - tracks.anchor.start_1based + 1,
             expression: Some(tracks.clone()),
             splice: Some(Arc::downgrade(self)),
+            junction: None,
             project: (engine.instance_id(), engine.execution_revision()),
             dna_sha256: tracks.dna_sha256.clone(),
             exon: None,
@@ -128,14 +129,19 @@ pub(crate) struct SpliceGlyph {
 impl SpliceGlyph {
     /// Local points measured from the left edge and the row's baseline.
     pub fn arc(&self) -> Option<[[f32; 2]; 33]> {
-        let [Some(a), Some(b)] = self.edges else {
-            return None;
-        };
-        Some(std::array::from_fn(|i| {
-            let t = i as f32 / 32.0;
-            [a + (b - a) * t, -88.0 * t * (1.0 - t)]
-        }))
+        arc_points(self.edges)
     }
+}
+
+/// Draw only between two visible exon bases, never to the viewport boundary.
+pub(crate) fn arc_points(edges: [Option<f32>; 2]) -> Option<[[f32; 2]; 33]> {
+    let [Some(a), Some(b)] = edges else {
+        return None;
+    };
+    Some(std::array::from_fn(|i| {
+        let t = i as f32 / 32.0;
+        [a + (b - a) * t, -88.0 * t * (1.0 - t)]
+    }))
 }
 
 pub(crate) fn layout(

@@ -1556,6 +1556,7 @@ pub struct MainAreaDna {
     tss_ui: tss_view::TssUiState,
     epd_ui: Box<epd_ui::EpdUi>,
     expression_tracks: Option<Box<expression_tracks::TrackView>>,
+    junction_link: Option<Box<crate::engine::gene_probe_navigation::junction::JunctionLink>>,
     tss_svg_export: Option<tss_view::SvgExportReceiver>,
     show_all_contextual_transcripts: bool,
     dotplot_ui: DotplotOpsUiState,
@@ -2513,6 +2514,7 @@ impl MainAreaDna {
             tss_ui: tss_view::TssUiState::default(),
             epd_ui: Box::default(),
             expression_tracks: None,
+            junction_link: None,
             tss_svg_export: None,
             show_all_contextual_transcripts: false,
             dotplot_ui: DotplotOpsUiState::default(),
@@ -3457,6 +3459,7 @@ impl MainAreaDna {
         self.tss_ui = tss_view::TssUiState::default();
         self.epd_ui = Box::default();
         self.expression_tracks = None;
+        self.junction_link = None;
         self.invalidate_engine_display_sync();
         self.map_dna.invalidate_sequence_derived_caches();
         if clear_feature_focus {
@@ -15044,7 +15047,10 @@ impl MainAreaDna {
             .engine
             .as_ref()
             .filter(|_| {
-                persist && self.split_sequence_view.is_none() && self.expression_tracks.is_none()
+                persist
+                    && self.split_sequence_view.is_none()
+                    && self.expression_tracks.is_none()
+                    && self.junction_link.is_none()
             })
         else {
             return;
@@ -15371,10 +15377,24 @@ impl MainAreaDna {
                 })
             });
         if !current {
-            self.op_status = "The probe target changed. Locate it again in the heatmap.".into();
+            self.op_status = if target.junction.is_some() {
+                "DNA or RNA comparison changed. Select the junction again."
+            } else {
+                "The probe target changed. Locate it again in the heatmap."
+            }
+            .into();
             return Err(self.op_status.clone());
         }
         self.sync_from_engine_display();
+        self.junction_link = target.junction.clone();
+        if self.junction_link.is_some() {
+            self.expression_tracks = None;
+            self.show_map = true;
+            self.primary_map_mode = PrimaryMapMode::Standard;
+            self.fit_junction_edges();
+            self.op_status = target.description.clone();
+            return Ok(());
+        }
         let fit_splices = target.splice.is_some();
         if !fit_splices {
             self.clear_feature_focus();

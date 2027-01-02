@@ -146,6 +146,49 @@ impl GentleEngine {
         scan_reference(raw, |_, _, _| {})
     }
 
+    /// Recheck only explicit inputs against the original G22 snapshot. A map
+    /// request also has to match the actual bases of its loaded DNA window.
+    #[cfg(feature = "desktop-gui")]
+    pub(crate) fn recheck_junction_comparison(
+        request: &crate::engine::JunctionComparisonRequest,
+        report: &crate::engine::JunctionComparisonReport,
+        window: Option<(&crate::engine::SequenceGenomeAnchorSummary, &str)>,
+    ) -> Result<(), EngineError> {
+        if request.gene_id != report.gene_id
+            || request.assembly != report.assembly
+            || request.reports.len() != report.sources.len()
+        {
+            return Err(bad("Junction comparison inputs changed"));
+        }
+        let digest = if let Some((anchor, dna_sha256)) = window {
+            reference_digest(
+                &request.reference_fasta,
+                [anchor.start_1based, anchor.end_1based],
+                anchor.strand.unwrap_or('?'),
+                &anchor.chromosome,
+                dna_sha256,
+            )?
+        } else {
+            Self::junction_reference_index(&request.reference_fasta)?.0
+        };
+        if digest != report.reference_fasta_sha256 {
+            return Err(bad("The reference FASTA changed. Compare again."));
+        }
+        for (input, source) in request.reports.iter().zip(&report.sources) {
+            if source.label != input.label {
+                return Err(bad("Junction comparison labels changed"));
+            }
+            Self::inspect_observed_splice_junctions(
+                &input.path,
+                Some(&source.binding),
+                "junction_assessment.tsv",
+                0,
+                true,
+            )?;
+        }
+        Ok(())
+    }
+
     /// Revalidate the snapshot before publishing an interactive map, without
     /// reopening the original array reports or requiring an engine read lock.
     #[cfg(feature = "desktop-gui")]

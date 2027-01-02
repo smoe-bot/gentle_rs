@@ -1500,6 +1500,33 @@ Keep native Windows and authentic-data gaps separate.
    and two reports sharing an S1 source. Refuse an altered FASTA,
    a different assembly or a tampered second bundle without partial output.
 
+## G23 Offline Acceptance
+
+**Pending (Main thread).** Record SHA, platform and build. Require 13 named
+passes from `cargo test --locked --offline --lib g23_` with desktop features.
+Recheck G18 through G22, desktop and headless compilation, glossary,
+capability and GUI parity. Record other platforms and real-data gaps separately.
+
+1. At 680x460, 1280x800 and 1920x1080, open **Genome > Gene Set Inspector...
+   > RNA junctions** with no DNA or array. Use the [G22 inputs](#g22-offline-acceptance).
+   Try a report without a manifest, two sharing S1, then grouped reports.
+   Check source order, fixed headings during scroll, identical group names,
+   disabled levels, all three missing states and recorded zero partitions.
+2. Switch levels, flank class, **Require D**, minimum reads and number of
+   columns. Check D/P against J1 including all classes in the details.
+   A cutoff of 3 in two columns excludes 5+1, includes 3+3. Check reset and
+   the empty result. Even with no rows visible, compare JSON structurally
+   and TSV/SVG byte for byte with G22 on exactly the same ordered inputs.
+3. For an event without a probe, try no window, two compatible orientations,
+   a clipped window, another assembly and changed bases. Verify both exon
+   bases, no intron selection, pan, **Fit both edges**, **Dismiss**, and
+   return to the original cell after switching levels or hiding its row.
+   Reopening identical inputs must not revive the old link.
+4. Alter the FASTA or a J1 artifact after comparison. Refuse navigation and
+   exports. Check existing destinations, **Stop waiting**, switching tabs,
+   closing the inspector and changing projects during work. No late map or
+   file, no project, selection or journal mutation. No downloads or alignments.
+
 ## Accepted Design
 
 ### Producers Stay Above Resolution

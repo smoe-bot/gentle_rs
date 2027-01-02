@@ -1,5 +1,13 @@
 # GENtle Changelog
 
+## 2027-01-02 - Explore saved RNA junctions across samples
+
+- [G23](protocol.md#interactive-rna-junction-matrix-g23) adds **RNA junctions**
+  in Gene Set Inspector. Filter exact skips by flank class, support and
+  number of columns without an array. Follow a recorded cell to both exon
+  bases on verified project DNA and back, or export the whole G22 comparison
+  as JSON, TSV or SVG. [Offline and GUI checks](gene_set_retrieval_producers_plan.md#g23-offline-acceptance) pending.
+
 ## 2027-01-02 - Compare recorded RNA junctions across libraries and samples
 
 - [G22](protocol.md#rna-junction-comparison-g22) adds read-only

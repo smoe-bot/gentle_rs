@@ -228,9 +228,19 @@ fn index_source(
     Ok(index)
 }
 
+impl Report {
+    pub(crate) const SHARED_SOURCE_WARNING: &'static str =
+        "Multiple reports share an S1 source. They are not independent observations.";
+}
+
 impl GentleEngine {
     /// Compare exact physical skips from explicit, local J1 reports. No project or array required.
     pub fn inspect_junction_comparison(&self, request: &Request) -> Result<Report, EngineError> {
+        Self::read_junction_comparison(request)
+    }
+
+    // Reading local evidence does not require holding the live project's lock.
+    pub(crate) fn read_junction_comparison(request: &Request) -> Result<Report, EngineError> {
         request.validate()?;
         let (digest, lengths) = Self::junction_reference_index(&request.reference_fasta)?;
         let mut sources = Vec::new();
@@ -311,10 +321,7 @@ impl GentleEngine {
             "Missing counts are not zero. No normalization, differential splicing or isoform expression claim.".into(),
         ];
         if shared_source {
-            limitations.push(
-                "Multiple reports share an S1 source. They are not independent observations."
-                    .into(),
-            );
+            limitations.push(Report::SHARED_SOURCE_WARNING.into());
         }
         let mut report = Report {
             schema: JUNCTION_COMPARISON_SCHEMA.into(),
@@ -334,5 +341,20 @@ impl GentleEngine {
             HeatmapFormat::Svg => report.svg = Some(display::svg(&report)?),
         }
         Ok(report)
+    }
+}
+
+#[cfg(feature = "desktop-gui")]
+impl Report {
+    /// Export the complete G22 result independently of GUI row and column filters.
+    pub(crate) fn export_junction_comparison(
+        &self,
+        format: HeatmapFormat,
+    ) -> Result<String, String> {
+        match format {
+            HeatmapFormat::Json => serde_json::to_string_pretty(self).map_err(|e| e.to_string()),
+            HeatmapFormat::Tsv => display::tsv(self).map_err(|e| e.message),
+            HeatmapFormat::Svg => display::svg(self).map_err(|e| e.message),
+        }
     }
 }

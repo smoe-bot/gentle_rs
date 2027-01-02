@@ -34,6 +34,7 @@ pub(crate) struct ExpressionPick {
 #[derive(Clone)]
 pub(crate) enum ExpressionAction {
     Probe(ExpressionPick),
+    Junction(crate::engine::gene_probe_navigation::junction::JunctionPick),
     Splice(Weak<SpliceTrack>, Option<usize>),
     Transcripts(Arc<ExpressionTracks>, f64),
 }
@@ -297,6 +298,10 @@ impl MainAreaDna {
         right: f32,
         bottom: f32,
     ) {
+        if self.junction_link.is_some() {
+            self.render_junction_link(ui, left, right);
+            return;
+        }
         let Some(view) = self.expression_tracks.as_ref() else {
             return;
         };

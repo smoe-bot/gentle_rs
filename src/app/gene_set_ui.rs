@@ -14,6 +14,10 @@ use super::*;
 mod functional_groups;
 #[path = "gene_set_heatmap_ui.rs"]
 mod heatmap;
+#[path = "junction_matrix_ui.rs"]
+mod junctions;
+#[path = "gene_matrix_tiles.rs"]
+mod matrix_tiles;
 use crate::{
     engine::{
         CollectionContextRequirement, CollectionDigestReport, CollectionLiftRejectionReason,
@@ -63,6 +67,7 @@ enum GeneSetInspectorMode {
     Background,
     FunctionalGroups,
     Heatmap,
+    Junctions,
     RegulatoryPartners,
 }
 
@@ -669,6 +674,7 @@ pub(super) struct GeneSetInspectorUiState {
     mode: GeneSetInspectorMode,
     groups: functional_groups::GroupView,
     heatmap: Box<heatmap::HeatmapView>,
+    junctions: Box<junctions::JunctionView>,
     catalog_engine_identity: usize,
     catalog_execution_revision: Option<u64>,
     resolutions: Vec<GeneSetResolutionChoice>,
@@ -702,6 +708,7 @@ impl Default for GeneSetInspectorUiState {
             mode: GeneSetInspectorMode::Inspect,
             groups: Default::default(),
             heatmap: Default::default(),
+            junctions: Default::default(),
             catalog_engine_identity: 0,
             catalog_execution_revision: None,
             resolutions: vec![],
@@ -737,15 +744,19 @@ impl GENtleApp {
             return;
         };
         self.refresh_gene_set_inspector_catalog(false);
+        self.gene_set_inspector.mode = GeneSetInspectorMode::Heatmap;
         let heatmap = &mut self.gene_set_inspector.heatmap;
         match action {
+            ExpressionAction::Junction(pick) => {
+                self.gene_set_inspector.junctions.return_to_cell(&pick);
+                self.gene_set_inspector.mode = GeneSetInspectorMode::Junctions;
+            }
             ExpressionAction::Probe(pick) => heatmap.select_expression_probe(&pick),
             ExpressionAction::Splice(session, index) => heatmap.select_splice(&session, index),
             ExpressionAction::Transcripts(tracks, scale) => {
                 heatmap.compare_track_transcripts(&self.engine, tracks, scale);
             }
         }
-        self.gene_set_inspector.mode = GeneSetInspectorMode::Heatmap;
         let was_open = self.gene_set_inspector.show_panel;
         self.gene_set_inspector.show_panel = true;
         self.mark_window_open_or_focus(Self::gene_set_inspector_viewport_id(), was_open);
@@ -785,7 +796,9 @@ impl GENtleApp {
         self.refresh_gene_set_inspector_catalog(true);
         self.seed_gene_set_promoter_form_from_selection(false);
         self.seed_regulatory_partner_form_from_selection(false);
-        if self.gene_set_inspector.resolutions.is_empty() {
+        if self.gene_set_inspector.resolutions.is_empty()
+            && self.gene_set_inspector.mode != GeneSetInspectorMode::Junctions
+        {
             self.gene_set_inspector.mode = GeneSetInspectorMode::Resolve;
         }
         self.mark_window_open_or_focus(Self::gene_set_inspector_viewport_id(), was_open);
@@ -801,6 +814,9 @@ impl GENtleApp {
         let execution_revision = engine.execution_revision();
         self.gene_set_inspector.groups.bind_project(engine.instance_id(), execution_revision);
         self.gene_set_inspector.heatmap.bind_project(engine.instance_id(), execution_revision);
+        self.gene_set_inspector
+            .junctions
+            .bind_project(engine.instance_id(), engine.structural_revision());
         if !force
             && self.gene_set_inspector.catalog_engine_identity == engine_identity
             && self.gene_set_inspector.catalog_execution_revision == Some(execution_revision)
@@ -4840,6 +4856,12 @@ impl GENtleApp {
             .on_hover_text("Compare saved group reports and inspect the genes behind each cell.");
             ui.selectable_value(
                 &mut self.gene_set_inspector.mode,
+                GeneSetInspectorMode::Junctions,
+                "RNA junctions",
+            )
+            .on_hover_text("Compare splice boundaries in local J1 reports by library, cDNA preparation or sample. No array or project DNA required.");
+            ui.selectable_value(
+                &mut self.gene_set_inspector.mode,
                 GeneSetInspectorMode::RegulatoryPartners,
                 "Regulatory partners",
             )
@@ -4848,6 +4870,9 @@ impl GENtleApp {
             );
         });
         ui.separator();
+        if self.gene_set_inspector.mode != GeneSetInspectorMode::Junctions {
+            self.gene_set_inspector.junctions.stop_waiting();
+        }
         if self.gene_set_inspector.mode != GeneSetInspectorMode::Heatmap {
             self.gene_set_inspector.heatmap.stop_transcript_work();
         }
@@ -4859,10 +4884,18 @@ impl GENtleApp {
             self.render_functional_groups(ui);
             return;
         }
-        if self.gene_set_inspector.mode == GeneSetInspectorMode::Heatmap {
-            let heatmap = &mut self.gene_set_inspector.heatmap;
-            heatmap.render(ui, &self.engine);
-            if let Some(target) = heatmap.focus.take() {
+        if matches!(
+            self.gene_set_inspector.mode,
+            GeneSetInspectorMode::Heatmap | GeneSetInspectorMode::Junctions
+        ) {
+            let target = if self.gene_set_inspector.mode == GeneSetInspectorMode::Junctions {
+                self.gene_set_inspector.junctions.render(ui, &self.engine)
+            } else {
+                let heatmap = &mut self.gene_set_inspector.heatmap;
+                heatmap.render(ui, &self.engine);
+                heatmap.focus.take()
+            };
+            if let Some(target) = target {
                 let seq_id = target.seq_id.clone();
                 self.open_sequence_window(&seq_id);
                 if let Some(viewport) = self.find_open_sequence_viewport_id(&seq_id) {
@@ -5166,6 +5199,7 @@ impl GENtleApp {
     pub(super) fn render_gene_set_inspector_dialog(&mut self, ctx: &egui::Context) {
         if !self.gene_set_inspector.show_panel {
             self.gene_set_inspector.heatmap.stop_transcript_work();
+            self.gene_set_inspector.junctions.stop_waiting();
             return;
         }
         self.refresh_gene_set_inspector_catalog(false);
@@ -5187,6 +5221,7 @@ impl GENtleApp {
             self.gene_set_inspector.show_panel = open && self.gene_set_inspector.show_panel;
             if !self.gene_set_inspector.show_panel {
                 self.gene_set_inspector.heatmap.stop_transcript_work();
+                self.gene_set_inspector.junctions.stop_waiting();
             }
             return;
         }
@@ -5212,6 +5247,7 @@ impl GENtleApp {
         self.gene_set_inspector.show_panel = open && self.gene_set_inspector.show_panel;
         if !self.gene_set_inspector.show_panel {
             self.gene_set_inspector.heatmap.stop_transcript_work();
+            self.gene_set_inspector.junctions.stop_waiting();
         }
     }
 }

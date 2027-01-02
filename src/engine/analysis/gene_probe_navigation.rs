@@ -23,6 +23,9 @@ pub use annotation::LiveProbeAudit;
 #[path = "gene_expression_tracks.rs"]
 pub mod expression;
 #[cfg(feature = "desktop-gui")]
+#[path = "junction_navigation.rs"]
+pub(crate) mod junction;
+#[cfg(feature = "desktop-gui")]
 #[path = "gene_splice_track.rs"]
 pub(crate) mod splice;
 
@@ -50,6 +53,8 @@ pub struct ProbeFocus {
     pub expression: Option<std::sync::Arc<expression::ExpressionTracks>>,
     #[cfg(feature = "desktop-gui")]
     pub(crate) splice: Option<std::sync::Weak<splice::SpliceTrack>>,
+    #[cfg(feature = "desktop-gui")]
+    pub(crate) junction: Option<Box<junction::JunctionLink>>,
     project: (u64, u64),
     dna_sha256: String,
     exon: Option<(usize, String)>,
@@ -67,6 +72,12 @@ impl ProbeFocus {
 
     /// Check again after window creation, including a delayed DNA load.
     pub fn matches(&self, engine: &GentleEngine, window_id: &str, dna: &DNAsequence) -> bool {
+        #[cfg(feature = "desktop-gui")]
+        if self.junction.as_ref().is_some_and(|link| {
+            !link.current(engine, window_id) || dna.is_circular() || dna.is_protein_sequence()
+        }) {
+            return false;
+        }
         #[cfg(feature = "desktop-gui")]
         if let Some(binding) = &self.splice
             && !binding.upgrade().is_some_and(|track| {
@@ -338,6 +349,8 @@ impl GentleEngine {
                     expression: None,
                     #[cfg(feature = "desktop-gui")]
                     splice: None,
+                    #[cfg(feature = "desktop-gui")]
+                    junction: None,
                     seq_id: anchor.seq_id.clone(),
                     description,
                     start,

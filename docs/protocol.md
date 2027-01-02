@@ -4338,6 +4338,25 @@ projection directly. Limits: 200,000 input junctions, 512 columns,
 100,000 cells and 64 MB per TSV or SVG. No new alignment, statistics,
 isoform-expression or differential-splicing conclusion; no project writes.
 
+### Interactive RNA junction matrix G23
+
+[Gene Set Inspector > RNA junctions](gui/gene-set-inspector-and-collection-operations.md)
+reads the [G22](#rna-junction-comparison-g22) result directly. No new
+schema, saved project object or recurrence assessment. One view selects
+one column dimension. A filter tests D or D+P in a single flank partition
+(or all classes) per cell, then counts matching columns. Missing cells
+never qualify. With no filter, keep all rows. JSON, TSV and SVG use the
+full, unfiltered G22 projections.
+
+Map navigation binds the live comparison, exact row and column, not their
+display labels. Only recorded cells can open a verified linear window
+spanning both exon bases on the exact assembly and contig. Verify the
+window sequence against the forward or reverse-complement FASTA slice;
+retain genomic edge order even on reverse windows. Recheck the full FASTA
+digest and all explicit J1 bindings and artifacts on navigation and export.
+A window change invalidates the target. Reopening the same files creates
+a new comparison, not a destination for an earlier return link.
+
 ### Sequence collection subjects
 
 Gene sets are one source of a broader protocol subject: an auditable collection

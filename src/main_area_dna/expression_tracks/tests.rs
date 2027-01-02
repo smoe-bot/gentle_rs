@@ -211,6 +211,60 @@ fn g21_click_on_an_unprobed_arc_returns_the_original_session_and_event_once() {
 }
 
 #[test]
+fn g23_click_on_the_map_returns_the_exact_junction_cell_once() {
+    use crate::engine::gene_probe_navigation::junction::{JunctionPick, JunctionSession};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, _, _, _) = GentleEngine::synthetic_probe_junctions(dir.path());
+    let inputs = tempfile::tempdir().unwrap();
+    let request = GentleEngine::synthetic_junction_comparison(inputs.path());
+    let report = Arc::new(GentleEngine::read_junction_comparison(&request).unwrap());
+    let session = Arc::new(JunctionSession { request, report });
+    let pick = JunctionPick {
+        session: Arc::downgrade(&session),
+        row: 0,
+        column: 1,
+    };
+    let dna = engine.state().sequences["reverse"].clone();
+    let engine = Arc::new(RwLock::new(engine));
+    let target = pick.focus(&engine, "reverse").unwrap();
+    let mut area = MainAreaDna::new(dna, Some("reverse".into()), Some(engine));
+    area.focus_heatmap_probe(&target).unwrap();
+    let ctx = egui::Context::default();
+    let mut frame = |events| {
+        let mut center = egui::Pos2::ZERO;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(850., 460.))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                area.render_expression_tracks(ui, 0., 850., 460.);
+                center = pos2(425., ui.next_widget_position().y - ui.spacing().item_spacing.y - 15.);
+            },
+        );
+        output.textures_delta.clear();
+        center
+    };
+    let pos = frame(vec![]);
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame(vec![egui::Event::PointerMoved(pos), button(true)]);
+    frame(vec![button(false)]);
+    let Some(ExpressionAction::Junction(returned)) = ExpressionAction::take(&ctx) else {
+        panic!("missing junction return")
+    };
+    assert!(returned.session.ptr_eq(&pick.session));
+    assert_eq!((returned.row, returned.column), (0, 1));
+    assert!(ExpressionAction::take(&ctx).is_none());
+}
+
+#[test]
 fn g21_clearing_rna_removes_arcs_and_cancels_staged_svg_without_dropping_array_tracks() {
     let dir = tempfile::tempdir().unwrap();
     let mut area = window(dir.path());
