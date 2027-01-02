@@ -133,11 +133,11 @@ impl RnaView {
     pub(in super::super) fn sources(&self, ui: &mut Ui) {
         ui.separator();
         for (title, value) in [
-            ("J1 report", &self.files.report),
-            ("Report content", &self.binding.report_content_sha256),
-            ("Assessment", &self.assessment_sha256),
-            ("Full FASTA", &self.files.fasta),
-            ("FASTA digest", &self.fasta_sha256),
+            ("J1 report", &self.track.report),
+            ("Report content", &self.track.binding.report_content_sha256),
+            ("Assessment", &self.track.assessment_sha256),
+            ("Full FASTA", &self.track.fasta),
+            ("FASTA digest", &self.track.fasta_sha256),
         ] {
             ui.strong(title);
             ui.monospace(value);
@@ -151,9 +151,54 @@ impl RnaView {
                 "Genomic exon bases: {a} and {b} (1-based, low to high)"
             ));
         }
-        let Some(ev) = self.evidence_at(row) else {
-            return;
-        };
+        if let Some(i) = self.by_row[row] {
+            self.event_details(ui, i);
+        }
+    }
+
+    pub(in super::super) fn arc_panel(&self, ui: &mut Ui, index: usize) -> Option<usize> {
+        let event = self.track.events.get(index)?;
+        let mut selected = None;
+        let data = self.owner.upgrade()?;
+        ui.group(|ui| {
+            ui.strong(format!(
+                "RNA junction | {}:{} and {} (genomic exon bases, 1-based)",
+                data.report.source.chromosome, event.genomic[0], event.genomic[1]
+            ));
+            if event.probes.is_empty() {
+                ui.label(
+                    "No exact probe in this matrix. No array value assigned to this junction.",
+                );
+            } else {
+                let count = event.probes.len();
+                egui::ComboBox::from_id_salt(("arc_probes", index))
+                    .selected_text(format!("Show matching probe ({count}); reset row filters"))
+                    .show_ui(ui, |ui| {
+                        let h = ui.spacing().interact_size.y;
+                        egui::ScrollArea::vertical().max_height(6.0 * h).show_rows(
+                            ui,
+                            h,
+                            count,
+                            |ui, range| {
+                                for (row, id) in &event.probes[range] {
+                                    let button = egui::Button::new(id.as_str()).truncate();
+                                    if ui.add(button).on_hover_text(id).clicked() {
+                                        selected = Some(*row);
+                                        ui.close();
+                                    }
+                                }
+                            },
+                        );
+                    });
+            }
+            self.event_details(ui, index);
+        });
+        selected
+    }
+
+    fn event_details(&self, ui: &mut Ui, index: usize) {
+        let event = &self.track.events[index];
+        let ev = &event.evidence;
         ui.small("Flank quality for this junction across all RNA records. Definite does not mean every flank was qualified.");
         partitions(ui, &ev.support);
         if let Some(rec) = &ev.recurrence {
@@ -196,7 +241,7 @@ impl RnaView {
                     + ui.text_style_height(&egui::TextStyle::Monospace)
                     + ui.spacing().item_spacing.y;
                 egui::ScrollArea::vertical()
-                    .id_salt(("rna_libraries", row))
+                    .id_salt(("rna_libraries", index))
                     .max_height(4.0 * height)
                     .show_rows(ui, height, self.libraries.len(), |ui, range| {
                         for library in &self.libraries[range] {
@@ -223,9 +268,7 @@ impl RnaView {
             });
         }
         ui.collapsing("RNA junction and annotation sources", |ui| {
-            if let Some(id) = &probe.junction_id {
-                ui.monospace(id);
-            }
+            ui.monospace(&event.id);
             ui.label(format!(
                 "J1 orientation: {}",
                 ev.orientation

@@ -127,20 +127,35 @@ impl GentleEngine {
                 ..request.clone()
             },
         )?;
-        Self::probe_junctions_from_matrix(matrix, junction_report, reference_fasta, request.format)
+        Self::probe_junctions_from_matrix(
+            matrix,
+            junction_report,
+            reference_fasta,
+            request.format,
+            |_, _, _| (),
+        )
+        .map(|(report, ())| report)
     }
 
     /// Reuse an already checked, uncropped G17 matrix, including live heatmap
     /// snapshots whose original array report paths may no longer exist.
-    pub(crate) fn probe_junctions_from_matrix(
+    pub(crate) fn probe_junctions_from_matrix<T>(
         matrix: gentle_protocol::probe_transcripts::ProbeTranscriptMatrixReport,
         junction_report: &str,
         reference_fasta: &str,
         format: HeatmapFormat,
-    ) -> Result<ProbeJunctionReport, EngineError> {
+        project: impl FnOnce(
+            &GeneExpressionMapReport,
+            &[ObservedSpliceJunctionAssessment],
+            &[ProbeJunctionRow],
+        ) -> T,
+    ) -> Result<(ProbeJunctionReport, T), EngineError> {
         let verified =
             Self::verified_probe_evidence(junction_report, reference_fasta, &matrix.source)?;
         let (rows, evidence) = compare(&matrix.source, &verified.data.junctions);
+        // A map needs eligible skips even when no probe row references them.
+        // Consume the same verified snapshot, without extending G19 wire data.
+        let projection = project(&matrix.source, &verified.data.junctions, &rows);
         let mut report = ProbeJunctionReport {
             schema: PROBE_JUNCTION_SCHEMA.into(),
             matrix,
@@ -165,6 +180,58 @@ impl GentleEngine {
             HeatmapFormat::Tsv => report.tsv = Some(display::tsv(&report)?),
             HeatmapFormat::Svg => report.svg = Some(display::svg(&report)?),
         }
-        Ok(report)
+        Ok((report, projection))
+    }
+
+    #[cfg(feature = "desktop-gui")]
+    pub(crate) fn splice_events(
+        map: &GeneExpressionMapReport,
+        observations: &[ObservedSpliceJunctionAssessment],
+        rows: &[ProbeJunctionRow],
+    ) -> Vec<crate::engine::gene_probe_navigation::splice::SpliceEvent> {
+        use crate::engine::gene_probe_navigation::splice::SpliceEvent;
+        let mut matched = BTreeMap::<&str, Vec<usize>>::new();
+        for (i, row) in rows.iter().enumerate() {
+            if let Some(id) = row.junction_id.as_deref() {
+                matched.entry(id).or_default().push(i);
+            }
+        }
+        let [first, last] = map.anchor_1based;
+        let mut events = Vec::new();
+        for obs in observations {
+            let (lo, end) = obs.skipped_interval;
+            // [lo,end) corresponds to exon bases lo and end+1, 1-based.
+            // A partial *loaded* locus cannot establish both endpoints.
+            if lo < first
+                || end >= last
+                || lo >= end
+                || obs.contig != map.chromosome
+                || obs.records.is_empty()
+                || !obs.sources.iter().any(|s| bound_gene(s, &map.gene_id))
+            {
+                continue;
+            }
+            let hi = end + 1;
+            let local = if map.anchor_strand == '-' {
+                [last - hi, last - lo]
+            } else {
+                [lo - first, hi - first]
+            };
+            let probes = matched
+                .remove(obs.junction_id.as_str())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|i| (i, rows[i].feature_id.clone()))
+                .collect();
+            events.push(SpliceEvent {
+                id: obs.junction_id.clone(),
+                genomic: [lo, hi],
+                local,
+                probes,
+                evidence: evidence_for(obs, &map.gene_id),
+            });
+        }
+        events.sort_by_key(|e| e.local);
+        events
     }
 }

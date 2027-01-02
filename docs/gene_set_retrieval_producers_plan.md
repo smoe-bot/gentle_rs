@@ -1452,6 +1452,32 @@ glossary, parity and capability projections. No downloads or new alignment.
    Record input and project hashes, native Windows and authentic-data
    coverage separately.
 
+## G21 Offline Acceptance
+
+**Pending (Main thread).** Record SHA, platform and desktop build. Require
+eleven named passes from `cargo test --locked --offline --lib g21_` with
+desktop features. Recheck G15, G16 and G18 through G20. No downloads,
+new alignments or array analysis.
+
+1. Repeat [G20](#g20-offline-acceptance) on both strands. With row filters
+   active, use **Show RNA arcs on DNA** at 680x460 and 1280x800. Confirm
+   one arc for the two exact probes and unchanged selection. Repeat with
+   only shifted probes and the same J1 data: keep the arc, show an
+   asterisk and RNA details, but no matching row. Check absent support,
+   other genes, other chromosomes and partially loaded events separately.
+2. Compare genomic and local bases, counts, flank classes and library
+   details to J1. Click overlapping arcs in separate lanes. Check the
+   choice of exact probe, filter reset and return to the correct RNA cell.
+   Zoom to one edge and neither edge. Compare the map and SVG at both
+   width settings, including legend and clipped events. Hide arcs and
+   compare with the ordinary map export. G19 must remain probe-only.
+3. Change the FASTA outside the locus, a J1 artifact, either mapping file,
+   features or project. Try clearing or replacing the comparison, closing
+   the matrix, **Stop waiting** and an existing destination during export.
+   Check for stale navigation, late publication or overwrite. Record
+   project hashes before/after, authentic coverage and native Windows
+   separately.
+
 ## Accepted Design
 
 ### Producers Stay Above Resolution

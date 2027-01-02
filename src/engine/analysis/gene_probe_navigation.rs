@@ -22,6 +22,9 @@ pub use annotation::LiveProbeAudit;
 
 #[path = "gene_expression_tracks.rs"]
 pub mod expression;
+#[cfg(feature = "desktop-gui")]
+#[path = "gene_splice_track.rs"]
+pub(crate) mod splice;
 
 const ANNOTATION_LIMIT: u64 = 256 * 1024 * 1024;
 
@@ -45,6 +48,8 @@ pub struct ProbeFocus {
     pub start: usize,
     pub end_exclusive: usize,
     pub expression: Option<std::sync::Arc<expression::ExpressionTracks>>,
+    #[cfg(feature = "desktop-gui")]
+    pub(crate) splice: Option<std::sync::Weak<splice::SpliceTrack>>,
     project: (u64, u64),
     dna_sha256: String,
     exon: Option<(usize, String)>,
@@ -62,6 +67,16 @@ impl ProbeFocus {
 
     /// Check again after window creation, including a delayed DNA load.
     pub fn matches(&self, engine: &GentleEngine, window_id: &str, dna: &DNAsequence) -> bool {
+        #[cfg(feature = "desktop-gui")]
+        if let Some(binding) = &self.splice
+            && !binding.upgrade().is_some_and(|track| {
+                self.expression
+                    .as_ref()
+                    .is_some_and(|tracks| track.current(engine, tracks))
+            })
+        {
+            return false;
+        }
         self.project == (engine.instance_id(), engine.execution_revision())
             && window_id == self.seq_id
             && sha256_prefixed_bytes(dna.forward_bytes()) == self.dna_sha256
@@ -321,6 +336,8 @@ impl GentleEngine {
             let mut add = |start, end_exclusive, description, exon| {
                 targets.push(ProbeFocus {
                     expression: None,
+                    #[cfg(feature = "desktop-gui")]
+                    splice: None,
                     seq_id: anchor.seq_id.clone(),
                     description,
                     start,

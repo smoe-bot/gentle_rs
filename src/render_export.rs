@@ -91,6 +91,8 @@ use svg::node::element::{Circle, Line, Path, Rectangle, Text};
 
 mod expression;
 pub use expression::export_expression_svg;
+#[cfg(feature = "desktop-gui")]
+pub(crate) use expression::export_splice_svg;
 
 const W: f32 = 1200.0;
 const H: f32 = 700.0;
@@ -2238,7 +2240,7 @@ pub fn export_linear_svg(dna: &DNAsequence, display: &DisplaySettings) -> String
 fn linear_svg(
     dna: &DNAsequence,
     display: &DisplaySettings,
-    tracks: Option<(&crate::engine::gene_probe_navigation::expression::ExpressionTracks, f64)>,
+    tracks: Option<expression::Panel<'_>>,
 ) -> String {
     let len = dna.len();
     let left = 60.0;
@@ -2295,8 +2297,8 @@ fn linear_svg(
         .max(LINEAR_SVG_MIN_HEIGHT)
         .ceil();
 
-    let panel = tracks.map(|(tracks, scale)| {
-        expression::panel(tracks, scale, viewport, left, right, canvas_height)
+    let panel = tracks.map(|tracks| {
+        expression::panel(tracks, viewport, left, right, canvas_height)
     });
     let full_height = panel.as_ref().map_or(canvas_height, |(_, height)| *height);
     let mut doc = Document::new()

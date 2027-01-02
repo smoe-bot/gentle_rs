@@ -13,14 +13,19 @@ pub(crate) struct VerifiedProbeEvidence {
 
 // Hash original bytes (including line endings) while retaining just the requested
 // window. A J1 excerpt or a project contig alias is not a full reference binding.
-fn reference_digest(raw: &str, map: &GeneExpressionMapReport) -> Result<String, EngineError> {
+fn reference_digest(
+    raw: &str,
+    [start, end]: [usize; 2],
+    strand: char,
+    chromosome: &str,
+    dna_sha256: &str,
+) -> Result<String, EngineError> {
     let path = publication::raw_path(raw)?;
     let before = regular(path)?;
     if before.len() > 64_000_000_000 {
         return Err(bad("probe_junctions_reference_budget"));
     }
-    let [start, end] = map.anchor_1based;
-    if start == 0 || start > end || !matches!(map.anchor_strand, '+' | '-') {
+    if start == 0 || start > end || !matches!(strand, '+' | '-') {
         return Err(bad("probe_junctions_anchor"));
     }
     let mut reader = BufReader::new(fs::File::open(path).map_err(|e| bad(e.to_string()))?);
@@ -65,7 +70,7 @@ fn reference_digest(raw: &str, map: &GeneExpressionMapReport) -> Result<String, 
             {
                 return Err(bad("probe_junctions_reference_header"));
             }
-            selected = name == map.chromosome;
+            selected = name == chromosome;
             offset = 0;
         } else {
             if seen.is_empty()
@@ -102,11 +107,11 @@ fn reference_digest(raw: &str, map: &GeneExpressionMapReport) -> Result<String, 
         return Err(bad("probe_junctions_reference_changed"));
     }
     window.make_ascii_uppercase();
-    if map.anchor_strand == '-' {
+    if strand == '-' {
         window = bio::alphabets::dna::revcomp(&window);
     }
     if window.len() != end - start + 1
-        || crate::digest_utils::sha256_prefixed_bytes(&window) != map.dna_sha256
+        || crate::digest_utils::sha256_prefixed_bytes(&window) != dna_sha256
     {
         return Err(bad("probe_junctions_reference_window_mismatch"));
     }
@@ -114,6 +119,34 @@ fn reference_digest(raw: &str, map: &GeneExpressionMapReport) -> Result<String, 
 }
 
 impl GentleEngine {
+    /// Revalidate the snapshot before publishing an interactive map, without
+    /// reopening the original array reports or requiring an engine read lock.
+    #[cfg(feature = "desktop-gui")]
+    pub(crate) fn recheck_splice_sources(
+        tracks: &crate::engine::gene_probe_navigation::expression::ExpressionTracks,
+        splice: &crate::engine::gene_probe_navigation::splice::SpliceTrack,
+    ) -> Result<(), EngineError> {
+        let anchor = &tracks.anchor;
+        let digest = reference_digest(
+            &splice.fasta,
+            [anchor.start_1based, anchor.end_1based],
+            anchor.strand.unwrap_or('?'),
+            &anchor.chromosome,
+            &tracks.dna_sha256,
+        )?;
+        if digest != splice.fasta_sha256 {
+            return Err(bad("probe_junctions_reference_binding_mismatch"));
+        }
+        Self::inspect_observed_splice_junctions(
+            &splice.report,
+            Some(&splice.binding),
+            "junction_assessment.tsv",
+            0,
+            true,
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn verified_probe_evidence(
         path: &str,
         fasta: &str,
@@ -161,7 +194,13 @@ impl GentleEngine {
         }
         let reference = s1::ReferenceBinding {
             assembly: map.genome_id.clone(),
-            fasta_sha256: reference_digest(fasta, map)?,
+            fasta_sha256: reference_digest(
+                fasta,
+                map.anchor_1based,
+                map.anchor_strand,
+                &map.chromosome,
+                &map.dna_sha256,
+            )?,
         };
         let mut seen = BTreeSet::new();
         for row in &data.junctions {

@@ -2,12 +2,23 @@
 
 use super::{Arc, GentleEngine, MainAreaDna, Mutex, RwLock, egui};
 use crate::engine::gene_probe_navigation::expression::{Band, ExpressionTracks};
+use crate::engine::gene_probe_navigation::splice::{ROW_HEIGHT, SpliceTrack};
+use std::sync::Weak;
+
+mod splices;
 use egui::{Color32, Rect, Sense, Stroke, Ui, pos2, vec2};
+use splices::SpliceView;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, TryRecvError};
 
 type StagedSvg = Result<(tempfile::NamedTempFile, PathBuf), String>;
+
+#[derive(Debug)]
+struct PendingSvg {
+    rx: Mutex<mpsc::Receiver<StagedSvg>>,
+    with_rna: bool,
+}
 
 #[cfg(test)]
 mod tests;
@@ -23,6 +34,7 @@ pub(crate) struct ExpressionPick {
 #[derive(Clone)]
 pub(crate) enum ExpressionAction {
     Probe(ExpressionPick),
+    Splice(Weak<SpliceTrack>, Option<usize>),
     Transcripts(Arc<ExpressionTracks>, f64),
 }
 
@@ -48,7 +60,8 @@ pub(super) struct TrackView {
     scale: f64,
     geometry: Option<(usize, usize, u32)>,
     bands: Vec<Band>,
-    pending: Option<Mutex<mpsc::Receiver<StagedSvg>>>,
+    splice: Option<SpliceView>,
+    pending: Option<PendingSvg>,
     status: String,
 }
 
@@ -73,14 +86,40 @@ impl TrackView {
             tracks,
             geometry: None,
             bands: Vec::new(),
+            splice: None,
             pending: None,
             status: String::new(),
         }
     }
 
+    pub(super) fn show_splices(&mut self, session: &Weak<SpliceTrack>) {
+        if let Some(view) = &mut self.splice
+            && view.session.ptr_eq(session)
+        {
+            view.visible = true;
+            return;
+        }
+        if self.pending.as_ref().is_some_and(|job| job.with_rna) {
+            self.stop_waiting();
+        }
+        self.splice = Some(SpliceView::new(session.clone()));
+    }
+
     fn export(&mut self, engine: Arc<RwLock<GentleEngine>>, start: usize, span: usize) {
+        let mut splice = None;
+        if let Some(view) = self.splice.as_ref().filter(|v| v.visible) {
+            let Some(session) = view.session.upgrade() else {
+                self.status = "RNA comparison closed. Reopen the matrix.".into();
+                return;
+            };
+            splice = Some(((*session).clone(), view.weighted));
+        }
         let Some(path) = rfd::FileDialog::new()
-            .set_file_name("expression-map.svg")
+            .set_file_name(if splice.is_some() {
+                "expression-rna-map.svg"
+            } else {
+                "expression-map.svg"
+            })
             .add_filter("SVG", &["svg"])
             .save_file()
         else {
@@ -88,18 +127,29 @@ impl TrackView {
         };
         let tracks = self.tracks.clone();
         let scale = self.scale;
+        let with_rna = splice.is_some();
         let (tx, rx) = mpsc::channel();
         let result = std::thread::Builder::new()
             .name("gene-expression-svg".into())
             .stack_size(16 * 1024 * 1024)
             .spawn(move || {
                 let save = || -> StagedSvg {
+                    if let Some((track, _)) = &splice {
+                        GentleEngine::recheck_splice_sources(&tracks, track)
+                            .map_err(|e| e.message)?;
+                    }
                     tracks.audit.recheck_sources()?;
                     let svg = {
                         let guard = engine.read().map_err(|_| "Cannot read project")?;
-                        crate::render_export::export_expression_svg(
-                            &guard, &tracks, scale, start, span,
-                        )?
+                        if let Some((track, weighted)) = &splice {
+                            crate::render_export::export_splice_svg(
+                                &guard, &tracks, scale, start, span, track, *weighted,
+                            )?
+                        } else {
+                            crate::render_export::export_expression_svg(
+                                &guard, &tracks, scale, start, span,
+                            )?
+                        }
                     };
                     let mut file = tempfile::NamedTempFile::new_in(
                         path.parent().ok_or("Missing destination directory")?,
@@ -113,15 +163,19 @@ impl TrackView {
         match result {
             Ok(_) => {
                 self.status.clear();
-                self.pending = Some(Mutex::new(rx));
+                self.pending = Some(PendingSvg {
+                    rx: Mutex::new(rx),
+                    with_rna,
+                });
             }
             Err(e) => self.status = e.to_string(),
         }
     }
 
     fn poll(&mut self, ui: &Ui) {
-        let Some(rx) = &mut self.pending else { return };
-        match rx
+        let Some(job) = &mut self.pending else { return };
+        match job
+            .rx
             .get_mut()
             .map_or(Err(TryRecvError::Disconnected), |rx| rx.try_recv())
         {
@@ -183,7 +237,9 @@ impl TrackView {
             let [r, g, b] = color.unwrap_or([226, 230, 233]);
             let fill = Color32::from_rgb(r, g, b);
             let hit = |rect: Rect, part: usize| {
-                let id = ui.scope_id().with(("expression", band.lane, glyph.mark, part));
+                let id = ui
+                    .scope_id()
+                    .with(("expression", band.lane, glyph.mark, part));
                 let response = ui
                     .interact(rect, id, Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -247,9 +303,17 @@ impl MainAreaDna {
         let Some(engine) = self.engine.as_ref() else {
             return;
         };
-        let Ok(current) = engine.try_read().map(|guard| {
-            view.tracks
-                .current(&guard, self.sequence_id().unwrap_or_default())
+        let Ok((current, splice)) = engine.try_read().map(|guard| {
+            let splice = view
+                .splice
+                .as_ref()
+                .and_then(|v| v.session.upgrade())
+                .filter(|s| s.current(&guard, &view.tracks));
+            (
+                view.tracks
+                    .current(&guard, self.sequence_id().unwrap_or_default()),
+                splice,
+            )
         }) else {
             ui.small("Checking expression map target...");
             ui.ctx()
@@ -267,6 +331,13 @@ impl MainAreaDna {
             return;
         }
         let view = self.expression_tracks.as_mut().unwrap();
+        if view.splice.is_some() && splice.is_none() {
+            view.splice = None;
+            if view.pending.as_ref().is_some_and(|job| job.with_rna) {
+                view.stop_waiting();
+            }
+            view.status = "RNA comparison closed or changed. Splice arcs removed.".into();
+        }
         let mut clear = false;
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("{} | logFC", view.tracks.gene))
@@ -299,13 +370,20 @@ impl MainAreaDna {
                     view.poll(ui);
                 }
             } else {
-                if ui.small_button("Compare transcripts")
+                if let Some(arcs) = &mut view.splice {
+                    arcs.controls(ui);
+                } else if ui.small_button("Compare transcripts")
                     .on_hover_text("Compare all probes with annotated transcript models on the full DNA window.")
                     .clicked()
                 {
                     ExpressionAction::Transcripts(view.tracks.clone(), view.scale).send(ui.ctx());
                 }
-                if ui.small_button("Map + tracks SVG...").clicked() {
+                let export_label = if view.splice.as_ref().is_some_and(|v| v.visible) {
+                    "Map + tracks + RNA SVG..."
+                } else {
+                    "Map + tracks SVG..."
+                };
+                if ui.small_button(export_label).clicked() {
                     view.export(engine.clone(), start, span);
                     ui.ctx().request_repaint();
                 }
@@ -324,15 +402,25 @@ impl MainAreaDna {
             view.bands = view.tracks.layout(start, span, width);
             view.geometry = Some(key);
         }
-        let height = ui.text_style_height(&egui::TextStyle::Small) + 20.0;
+        let mut height = ui.text_style_height(&egui::TextStyle::Small) + 20.0;
+        let mut rows = 0;
+        if let (Some(splice), Some(arcs)) = (&splice, view.splice.as_mut().filter(|v| v.visible)) {
+            arcs.prepare(ui, splice, key);
+            rows = arcs.rows.len();
+            height = height.max(ROW_HEIGHT);
+        }
         let room = (bottom - ui.next_widget_position().y) * 0.4;
         egui::ScrollArea::vertical()
-            .id_salt("expression_bands")
+            .id_salt(("expression_bands", rows > 0))
             .max_height(room.clamp(height, 200.0))
             .auto_shrink([false, true])
-            .show_rows(ui, height, view.bands.len(), |ui, range| {
+            .show_rows(ui, height, rows + view.bands.len(), |ui, range| {
                 for index in range {
-                    view.paint_band(ui, index, left, right, height);
+                    if index >= rows {
+                        view.paint_band(ui, index - rows, left, right, height);
+                    } else if let (Some(splice), Some(arcs)) = (&splice, &view.splice) {
+                        arcs.paint(ui, splice, index, left, height);
+                    }
                 }
             });
     }

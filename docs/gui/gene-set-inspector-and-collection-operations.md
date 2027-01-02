@@ -240,6 +240,26 @@ These topic links do not imply identical feature coverage across interfaces.
     qualified flanks. A missing library row is **NA**, not zero. The genomic
     bases are shown low to high; the two DNA buttons retain local probe
     order. Annotation agreement is separate from the probe match.
+  - **Which observed junctions have no matching array probe?** With RNA
+    attached, choose **Show RNA arcs on DNA**. This fits the loaded DNA
+    window without selecting it. The linear map shows each observed junction
+    bound to this gene and chromosome once if both exon edges are in the
+    loaded sequence. Matrix filters do not hide arcs. An asterisk means
+    **no exact probe in this matrix**, not a novel transcript or a missing
+    RNA observation. Zooming to just one edge leaves a dot and a direction
+    indicator for the other edge; zooming past both hides the junction.
+  - Teal means at least one definite record; orange means possible only.
+    Labels give both counts across all flank qualities. **Width by records**
+    switches from uniform lines to a capped logarithmic scale. Hover for
+    coordinates and probe IDs. Click for RNA details in the original matrix.
+    If several probes match, choose which row to reveal; revealing a probe
+    clears row filters. An unmatched event has details but no invented row.
+    **RNA matrix** returns without picking a junction.
+  - **Map + tracks + RNA SVG...** exports the current DNA viewport, RNA
+    legend and expression tracks after rechecking the sources. Turn off
+    **RNA arcs** for the ordinary map and tracks export. Clearing RNA or
+    leaving the matrix removes its temporary arcs. The matrix's own SVG
+    remains a comparison of probes, not a map of all junctions.
   - **Sources** shows paths and checksums. **JSON...**, **TSV...** and
     **SVG...** always include filtered-out probes. With RNA attached they
     export the [G19 comparison](../protocol.md#probe-junction-evidence-g19)

@@ -15375,8 +15375,11 @@ impl MainAreaDna {
             return Err(self.op_status.clone());
         }
         self.sync_from_engine_display();
-        self.clear_feature_focus();
-        self.set_selection_range_0based(target.start, target.end_exclusive)?;
+        let fit_splices = target.splice.is_some();
+        if !fit_splices {
+            self.clear_feature_focus();
+            self.set_selection_range_0based(target.start, target.end_exclusive)?;
+        }
         if !matches!((&self.expression_tracks, &target.expression),
             (Some(view), Some(tracks)) if view.shows(tracks))
         {
@@ -15384,11 +15387,18 @@ impl MainAreaDna {
                 Box::new(expression_tracks::TrackView::new(tracks.clone()))
             });
         }
-        if self.expression_tracks.is_some() {
+        if let Some(view) = &mut self.expression_tracks {
+            if let Some(session) = &target.splice {
+                view.show_splices(session);
+            }
             self.show_map = true;
             self.primary_map_mode = PrimaryMapMode::Standard;
         }
-        self.center_linear_viewport_on_feature(target.start, target.end_exclusive, false);
+        if fit_splices {
+            self.set_linear_viewport_in_view(0, target.end_exclusive, false);
+        } else {
+            self.center_linear_viewport_on_feature(target.start, target.end_exclusive, false);
+        }
         self.sync_linear_view_input_fields_to_viewport();
         self.op_status = format!(
             "{}: {}..{} (local, 1-based inclusive)",

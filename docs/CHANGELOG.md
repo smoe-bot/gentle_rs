@@ -1,5 +1,14 @@
 # GENtle Changelog
 
+## 2027-01-02 - Follow observed RNA junctions on the DNA map
+
+- [G21](protocol.md#rna-splice-track-g21) draws interactive splice arcs
+  from the live matrix's checked RNA report, including junctions without
+  an exact probe. Inspect support, return to a matching probe or export
+  the current linear map with RNA and expression tracks as SVG. No new
+  alignment, project data or changes to G19 exports.
+  [Offline and GUI checks](gene_set_retrieval_producers_plan.md#g21-offline-acceptance) pending.
+
 ## 2027-01-02 - Inspect RNA evidence in the probe/transcript matrix
 
 - [G20](gui/gene-set-inspector-and-collection-operations.md) adds an optional

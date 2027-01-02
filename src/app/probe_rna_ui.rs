@@ -2,11 +2,11 @@
 //! Only explicitly selected J1 and FASTA paths are inputs, never saved array paths.
 
 use super::{Arc, GentleEngine, HeatmapFormat, MatrixData, Outcome, PathBuf, RwLock};
+use crate::engine::gene_probe_navigation::splice::{SpliceEvent, SpliceTrack};
 use crate::engine::{
-    ObservedLibraryDenominator, ObservedRecurrencePolicy, ObservedSpliceJunctionResultBinding,
-    ProbeJunctionEvidence, ProbeJunctionReport, ProbeJunctionRow, ProbeJunctionStatus,
+    ObservedLibraryDenominator, ObservedRecurrencePolicy, ProbeJunctionEvidence,
+    ProbeJunctionReport, ProbeJunctionRow, ProbeJunctionStatus,
 };
-use std::collections::BTreeMap;
 use std::sync::Weak;
 
 #[path = "probe_rna_details.rs"]
@@ -51,7 +51,8 @@ impl RnaFiles {
         engine: &RwLock<GentleEngine>,
         data: &MatrixData,
         format: HeatmapFormat,
-    ) -> Result<ProbeJunctionReport, String> {
+        include_track: bool,
+    ) -> Result<(ProbeJunctionReport, Vec<SpliceEvent>), String> {
         let check = || -> Result<(), String> {
             data.tracks.audit.recheck_sources()?;
             let guard = engine.read().map_err(|_| "Cannot read project")?;
@@ -62,11 +63,18 @@ impl RnaFiles {
         };
         check()?;
         // Never hold the project lock while checking a potentially genome-sized FASTA.
-        let report = GentleEngine::probe_junctions_from_matrix(
+        let (report, events) = GentleEngine::probe_junctions_from_matrix(
             data.report.clone(),
             &self.report,
             &self.fasta,
             format,
+            |source, observations, rows| {
+                if include_track {
+                    GentleEngine::splice_events(source, observations, rows)
+                } else {
+                    Vec::new()
+                }
+            },
         )
         .map_err(|e| format!("Cannot compare RNA evidence: {}", e.message))?;
         // G19 reads the bundle before streaming the reference. Recheck the
@@ -80,7 +88,7 @@ impl RnaFiles {
         )
         .map_err(|e| format!("RNA report changed during comparison: {}", e.message))?;
         check()?;
-        Ok(report)
+        Ok((report, events))
     }
 
     pub(super) fn load(
@@ -88,7 +96,7 @@ impl RnaFiles {
         engine: &RwLock<GentleEngine>,
         data: &Arc<MatrixData>,
     ) -> Result<RnaView, String> {
-        let mut report = self.compare(engine, data, HeatmapFormat::Json)?;
+        let (report, mut events) = self.compare(engine, data, HeatmapFormat::Json, true)?;
         // Both views use G17 order. Reject a missing/reordered ID rather than
         // shifting observations to neighbouring probes.
         if report.rows.len() != data.report.rows.len()
@@ -102,17 +110,36 @@ impl RnaFiles {
         }
         // Index only the library dimension for the virtualized details. Other
         // groupings overlap these counts; the full J1 partitions stay in G19 exports.
-        for ev in report.evidence.values_mut() {
-            index_libraries(ev);
+        let mut by_row = vec![None; report.rows.len()];
+        for (i, event) in events.iter_mut().enumerate() {
+            index_libraries(&mut event.evidence);
+            for (row, _) in &event.probes {
+                by_row[*row] = Some(i);
+            }
         }
-        Ok(RnaView {
-            owner: Arc::downgrade(data),
-            files: self,
+        if report
+            .rows
+            .iter()
+            .zip(&by_row)
+            .any(|(row, index)| row.junction_id.as_deref() != index.map(|i| events[i].id.as_str()))
+        {
+            return Err("The splice track and probe matrix disagree on a junction.".into());
+        }
+        let track = Arc::new(SpliceTrack {
+            owner: Arc::downgrade(&data.tracks),
+            generation: data.generation,
+            events: events.into(),
             binding: report.junction_report,
+            report: self.report,
+            fasta: self.fasta,
             fasta_sha256: report.reference_fasta_sha256,
             assessment_sha256: report.assessment_sha256,
+        });
+        Ok(RnaView {
+            owner: Arc::downgrade(data),
+            track,
+            by_row,
             rows: report.rows,
-            evidence: report.evidence,
             libraries: report.libraries,
             recurrence_policy: report.recurrence_policy,
         })
@@ -128,12 +155,9 @@ fn index_libraries(ev: &mut ProbeJunctionEvidence) {
 /// Keep just the additional evidence, not a second copy of the G17 matrix.
 pub(in crate::app::gene_set_ui) struct RnaView {
     owner: Weak<MatrixData>,
-    files: RnaFiles,
-    binding: ObservedSpliceJunctionResultBinding,
-    fasta_sha256: String,
-    assessment_sha256: String,
+    pub(super) track: Arc<SpliceTrack>,
+    by_row: Vec<Option<usize>>,
     rows: Vec<ProbeJunctionRow>,
-    evidence: BTreeMap<String, ProbeJunctionEvidence>,
     libraries: Vec<ObservedLibraryDenominator>,
     recurrence_policy: Option<ObservedRecurrencePolicy>,
 }
@@ -163,6 +187,30 @@ impl RnaView {
         self.owner.ptr_eq(&Arc::downgrade(data))
     }
 
+    pub(super) fn export_snapshot(&self) -> RnaExport {
+        RnaExport {
+            owner: self.owner.clone(),
+            files: RnaFiles {
+                report: self.track.report.clone(),
+                fasta: self.track.fasta.clone(),
+            },
+            report_sha256: self.track.binding.report_content_sha256.clone(),
+            assessment_sha256: self.track.assessment_sha256.clone(),
+            fasta_sha256: self.track.fasta_sha256.clone(),
+        }
+    }
+}
+
+// Stop waiting may leave a file read in flight. It must not keep the map session alive.
+pub(super) struct RnaExport {
+    owner: Weak<MatrixData>,
+    files: RnaFiles,
+    report_sha256: String,
+    assessment_sha256: String,
+    fasta_sha256: String,
+}
+
+impl RnaExport {
     pub(super) fn stage(
         &self,
         engine: &RwLock<GentleEngine>,
@@ -170,11 +218,11 @@ impl RnaView {
         format: HeatmapFormat,
         path: PathBuf,
     ) -> Outcome {
-        if !self.belongs_to(data) {
+        if !self.owner.ptr_eq(&Arc::downgrade(data)) {
             return Err("RNA evidence belongs to a different matrix.".into());
         }
-        let report = self.files.compare(engine, data, format)?;
-        if report.junction_report.report_content_sha256 != self.binding.report_content_sha256
+        let (report, _) = self.files.compare(engine, data, format, false)?;
+        if report.junction_report.report_content_sha256 != self.report_sha256
             || report.assessment_sha256 != self.assessment_sha256
             || report.reference_fasta_sha256 != self.fasta_sha256
         {
@@ -189,9 +237,11 @@ impl RnaView {
         };
         data.stage_text(engine, path, text)
     }
+}
 
+impl RnaView {
     fn evidence_at(&self, row: usize) -> Option<&ProbeJunctionEvidence> {
-        self.evidence.get(self.rows[row].junction_id.as_ref()?)
+        Some(&self.track.events[self.by_row[row]?].evidence)
     }
 
     fn class(&self, row: usize) -> RnaFilter {

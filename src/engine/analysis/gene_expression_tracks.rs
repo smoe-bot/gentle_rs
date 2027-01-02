@@ -322,6 +322,14 @@ pub struct Band {
     pub glyphs: Vec<Glyph>,
 }
 
+/// Centre of a visible base, shared by array markers and RNA splice endpoints.
+pub(super) fn edge_center(base: usize, start: usize, span: usize, width: f32) -> Option<f32> {
+    let x = |p: usize| (p - start) as f32 / span as f32 * width;
+    (start..start.saturating_add(span))
+        .contains(&base)
+        .then(|| (x(base) + x(base + 1)) * 0.5)
+}
+
 impl ExpressionTracks {
     pub fn current(&self, engine: &GentleEngine, seq_id: &str) -> bool {
         self.seq_id == seq_id
@@ -366,6 +374,7 @@ impl ExpressionTracks {
             start,
             end_exclusive,
             expression: Some(self.clone()),
+            splice: None,
             project: (engine.instance_id(), engine.execution_revision()),
             dna_sha256: self.dna_sha256.clone(),
             exon: None,
@@ -397,7 +406,7 @@ impl ExpressionTracks {
         }
         let end = start.saturating_add(span);
         let x = |p: usize| (p - start) as f32 / span as f32 * width;
-        let edge = |p: usize| (start..end).contains(&p).then(|| (x(p) + x(p + 1)) * 0.5);
+        let edge = |p| edge_center(p, start, span, width);
         for (i, lane) in self.lanes.iter().enumerate() {
             let mut glyphs = Vec::new();
             for (j, mark) in lane.marks.iter().enumerate() {

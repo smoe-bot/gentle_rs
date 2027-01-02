@@ -740,6 +740,7 @@ impl GENtleApp {
         let heatmap = &mut self.gene_set_inspector.heatmap;
         match action {
             ExpressionAction::Probe(pick) => heatmap.select_expression_probe(&pick),
+            ExpressionAction::Splice(session, index) => heatmap.select_splice(&session, index),
             ExpressionAction::Transcripts(tracks, scale) => {
                 heatmap.compare_track_transcripts(&self.engine, tracks, scale);
             }

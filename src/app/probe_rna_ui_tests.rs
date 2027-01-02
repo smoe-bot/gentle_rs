@@ -1,6 +1,9 @@
 //! G20 uses G19's local synthetic J1 bundle and the same desktop entry point as G18.
 use super::*;
 
+#[path = "probe_splice_ui_tests.rs"]
+mod splice_tests;
+
 fn fixture(seq: &str) -> (Fixture, RnaFiles) {
     let dir = tempfile::tempdir().unwrap();
     let (engine, req, report, fasta) = GentleEngine::synthetic_probe_junctions(dir.path());
@@ -148,7 +151,10 @@ fn g20_full_exports_equal_g19_even_when_no_rows_visible_and_never_clobber() {
             .inspect_probe_junctions("forward", &f.req, &files.report, &files.fasta)
             .unwrap();
         let path = f.dir.path().join(format!("RNA export {format:?}"));
-        f.queue(rna.stage(&f.engine, &data, format, path.clone()));
+        f.queue(
+            rna.export_snapshot()
+                .stage(&f.engine, &data, format, path.clone()),
+        );
         assert!(!path.exists());
         finish_worker(&mut f.view);
         let saved = fs::read_to_string(&path).unwrap();
@@ -159,7 +165,10 @@ fn g20_full_exports_equal_g19_even_when_no_rows_visible_and_never_clobber() {
             HeatmapFormat::Tsv => assert_eq!(saved, expected.tsv.unwrap()),
             HeatmapFormat::Svg => assert_eq!(saved, expected.svg.unwrap()),
         }
-        f.queue(rna.stage(&f.engine, &data, format, path.clone()));
+        f.queue(
+            rna.export_snapshot()
+                .stage(&f.engine, &data, format, path.clone()),
+        );
         finish_worker(&mut f.view);
         assert!(f.view.status.contains("already exists"));
         assert_eq!(saved, fs::read_to_string(path).unwrap());
@@ -186,7 +195,8 @@ fn g20_source_changes_block_comparison_and_exports_instead_of_falling_back_to_g1
         fs::write(&path, "changed").unwrap();
         assert!(files.clone().load(&f.engine, &data).is_err(), "{path:?}");
         assert!(
-            rna.stage(&f.engine, &data, HeatmapFormat::Svg, dest.clone())
+            rna.export_snapshot()
+                .stage(&f.engine, &data, HeatmapFormat::Svg, dest.clone())
                 .is_err(),
             "{path:?}"
         );
@@ -205,7 +215,9 @@ fn g20_stop_waiting_discards_queued_comparison_and_unpublished_file() {
     assert!(f.view.pending.is_none() && f.view.transcripts.as_ref().unwrap().rna.is_none());
     f.view.attach_rna(rna.clone());
     let dest = f.dir.path().join("stopped.tsv");
-    let staged = rna.stage(&f.engine, &data, HeatmapFormat::Tsv, dest.clone());
+    let staged = rna
+        .export_snapshot()
+        .stage(&f.engine, &data, HeatmapFormat::Tsv, dest.clone());
     assert!(matches!(&staged, Ok(Output::Staged(..))));
     f.queue(staged);
     f.view.stop_transcript_work();
@@ -224,6 +236,7 @@ fn g20_late_result_cannot_attach_to_a_reopened_matrix_with_identical_probes() {
     assert_eq!(f.data().report, data.report);
     assert!(
         stale
+            .export_snapshot()
             .stage(
                 &f.engine,
                 &f.data(),
@@ -258,13 +271,14 @@ fn g20_feature_edit_invalidates_pending_rna_and_old_exports() {
     assert!(f.view.pending.is_none() && f.view.transcripts.is_none());
     assert!(files.load(&f.engine, &data).is_err());
     assert!(
-        rna.stage(
-            &f.engine,
-            &data,
-            HeatmapFormat::Json,
-            f.dir.path().join("stale.json")
-        )
-        .is_err()
+        rna.export_snapshot()
+            .stage(
+                &f.engine,
+                &data,
+                HeatmapFormat::Json,
+                f.dir.path().join("stale.json")
+            )
+            .is_err()
     );
 }
 

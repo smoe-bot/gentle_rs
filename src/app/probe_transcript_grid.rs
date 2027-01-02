@@ -133,7 +133,7 @@ fn tile(ui: &mut Ui, salt: impl egui::AsIdSalt, rect: Rect, clip: Rect) -> Ui {
 }
 
 impl TranscriptView {
-    fn grid(&self, ui: &mut Ui) -> Option<(usize, Column)> {
+    fn grid(&mut self, ui: &mut Ui) -> Option<(usize, Column)> {
         let data = &self.data;
         let models = data.report.transcripts.len();
         let rna_columns = usize::from(self.rna.is_some());
@@ -148,16 +148,21 @@ impl TranscriptView {
         };
         let height = (ui.available_height() - detail_room).clamp(h * 3.0, 490.0);
         let mut clicked = None;
-        egui::ScrollArea::both()
-            .id_salt((
-                "probe_matrix",
-                &data.report.source.seq_id,
-                &data.report.source.gene_id,
-                self.distinguishing,
-                rna_columns,
-                self.rna_filter,
-                &self.search,
-            ))
+        let mut scroll = egui::ScrollArea::both().id_salt((
+            "probe_matrix",
+            &data.report.source.seq_id,
+            &data.report.source.gene_id,
+            self.distinguishing,
+            rna_columns,
+            self.rna_filter,
+            &self.search,
+        ));
+        if let Some(row) = self.scroll_to_probe.take() {
+            // The explicit return to a probe has just cleared all row filters.
+            scroll = scroll.scroll_offset(vec2(0., (row as f32 * h - (height - h) * 0.5).max(0.)));
+            ui.scroll_to_cursor(Some(egui::Align::Min));
+        }
+        scroll
             .auto_shrink([false, true])
             .max_height(height)
             .show_viewport(ui, |ui, viewport| {
@@ -383,11 +388,39 @@ impl TranscriptView {
         ui.small(format!("{} / {} probes   |   E = probe within exon   |   E > E = adjacent edges   |   - = no match   |   ? = unresolved",
             self.visible.len(), self.data.report.rows.len()));
         ui.small("Model: open the probe on DNA (first edge for junctions). logFC: return to the measurement. NA: incomplete. Absent: no assigned probe.");
-        if self.rna.is_some() {
+        if let Some(rna) = &self.rna {
+            let count = rna.track.events.len();
+            ui.horizontal_wrapped(|ui| {
+                let button = egui::Button::new(format!("Show RNA arcs on DNA ({count})"));
+                if ui
+                    .add_enabled(count > 0, button)
+                    .on_hover_text("Fit the full DNA window. Matrix filters do not hide junctions.")
+                    .clicked()
+                {
+                    action = Some(Action::ShowSplices);
+                }
+                if count == 0 {
+                    ui.small("No gene-bound RNA junction has both edges inside this DNA window.");
+                } else {
+                    ui.small(
+                        "All junctions in the window, including those without an exact probe.",
+                    );
+                }
+            });
             ui.small("RNA snapshot: D = definite, P = possible only, across all flank qualities. Select an RNA cell for details.");
             ui.small("Counts belong to the RNA report, not array contrasts. Do not sum shared junctions. Not observed does not mean absent.");
         }
         ui.strong("Position alone does not establish isoform expression or unique binding.");
+        if let (Some(index), Some(rna)) = (self.splice_detail, &self.rna) {
+            if std::mem::take(&mut self.reveal_splice) {
+                ui.scroll_to_cursor(Some(egui::Align::Min));
+            }
+            if ui.small_button("Close junction details").clicked() {
+                self.splice_detail = None;
+            } else if let Some(row) = rna.arc_panel(ui, index) {
+                self.reveal_probe(row);
+            }
+        }
         if self.visible.is_empty() {
             ui.label("No probes match these filters.");
         } else if let Some((r, c)) = self.grid(ui) {

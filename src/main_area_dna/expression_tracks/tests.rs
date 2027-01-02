@@ -101,7 +101,10 @@ fn g15_stopping_discards_staged_svg_and_existing_destinations_are_protected() {
         let file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         let staged = file.path().to_owned();
         let (tx, rx) = mpsc::channel();
-        view.pending = Some(Mutex::new(rx));
+        view.pending = Some(PendingSvg {
+            rx: Mutex::new(rx),
+            with_rna: false,
+        });
         tx.send(Ok((file, path.clone()))).unwrap();
         staged
     };
@@ -121,4 +124,139 @@ fn g15_stopping_discards_staged_svg_and_existing_destinations_are_protected() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "keep");
     assert!(!staged.exists());
     assert!(view.status.contains("Choose a new SVG"));
+}
+
+// A hand-made presentation snapshot only. The G20-to-map tests exercise actual J1 files.
+fn sample_arc(area: &MainAreaDna) -> Arc<SpliceTrack> {
+    use crate::engine::{
+        ObservedSpliceJunctionResultBinding, ProbeJunctionEvidence,
+        gene_probe_navigation::splice::SpliceEvent,
+    };
+    let tracks = &area.expression_tracks.as_ref().unwrap().tracks;
+    let engine = area.engine.as_ref().unwrap().read().unwrap();
+    let mut evidence = ProbeJunctionEvidence {
+        orientation: None,
+        source_relations: Default::default(),
+        support: Default::default(),
+        grouped_support: Vec::new(),
+        recurrence: None,
+    };
+    evidence.support.definite.qualified_only = 3;
+    Arc::new(SpliceTrack {
+        owner: Arc::downgrade(tracks),
+        generation: engine.state().sequences["a"].feature_generation(),
+        events: vec![SpliceEvent {
+            id: "mock".into(),
+            genomic: [111, 191],
+            local: [10, 90],
+            probes: Vec::new(),
+            evidence,
+        }]
+        .into(),
+        binding: ObservedSpliceJunctionResultBinding {
+            schema: String::new(),
+            request_sha256: String::new(),
+            report_content_sha256: String::new(),
+            report_path: String::new(),
+            outcome: String::new(),
+        },
+        report: String::new(),
+        fasta: String::new(),
+        fasta_sha256: String::new(),
+        assessment_sha256: String::new(),
+    })
+}
+
+#[test]
+fn g21_click_on_an_unprobed_arc_returns_the_original_session_and_event_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let area = window(dir.path());
+    let track = sample_arc(&area);
+    let mut view = SpliceView::new(Arc::downgrade(&track));
+    let ctx = egui::Context::default();
+    let mut frame = |events| {
+        let mut center = egui::Pos2::ZERO;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(850., 460.))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                view.prepare(ui, &track, (0, 100, 400_f32.to_bits()));
+                center = pos2(
+                    30. + view.rows[0][0].label_x,
+                    ui.next_widget_position().y + ROW_HEIGHT - 27.,
+                );
+                view.paint(ui, &track, 0, 30., ROW_HEIGHT);
+            },
+        );
+        output.textures_delta.clear();
+        center
+    };
+    let pos = frame(vec![]);
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame(vec![egui::Event::PointerMoved(pos), button(true)]);
+    frame(vec![button(false)]);
+    let Some(ExpressionAction::Splice(session, Some(0))) = ExpressionAction::take(&ctx) else {
+        panic!("missing arc pick")
+    };
+    assert!(session.ptr_eq(&Arc::downgrade(&track)));
+    assert!(ExpressionAction::take(&ctx).is_none());
+}
+
+#[test]
+fn g21_clearing_rna_removes_arcs_and_cancels_staged_svg_without_dropping_array_tracks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut area = window(dir.path());
+    let track = sample_arc(&area);
+    let tracks = area.expression_tracks.as_ref().unwrap().tracks.clone();
+    let probe = tracks
+        .probe_focus(&area.engine.as_ref().unwrap().read().unwrap(), "c2", true)
+        .unwrap();
+    area.focus_heatmap_probe(&probe).unwrap();
+    assert!(area.expression_tracks.as_ref().unwrap().splice.is_none());
+    let focus = track
+        .focus(
+            &area.engine.as_ref().unwrap().read().unwrap(),
+            &area.expression_tracks.as_ref().unwrap().tracks,
+        )
+        .unwrap();
+    area.focus_heatmap_probe(&focus).unwrap();
+    assert_eq!(area.current_linear_viewport(), (0, 100, 100));
+    area.expression_tracks
+        .as_mut()
+        .unwrap()
+        .splice
+        .as_mut()
+        .unwrap()
+        .weighted = true;
+    area.focus_heatmap_probe(&probe).unwrap();
+    let view = area.expression_tracks.as_mut().unwrap();
+    let arcs = view.splice.as_ref().unwrap();
+    assert!(arcs.visible && arcs.weighted);
+    let path = dir.path().join("not published.svg");
+    let file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    let staged = file.path().to_owned();
+    let (tx, rx) = mpsc::channel();
+    view.pending = Some(PendingSvg {
+        rx: Mutex::new(rx),
+        with_rna: true,
+    });
+    tx.send(Ok((file, path.clone()))).unwrap();
+    drop(track);
+    let ctx = egui::Context::default();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        area.render_expression_tracks(ui, 30., 430., 500.)
+    });
+    output.textures_delta.clear();
+    let view = area.expression_tracks.as_ref().unwrap();
+    assert!(view.splice.is_none() && view.pending.is_none());
+    assert!(!view.bands.is_empty());
+    assert!(!staged.exists() && !path.exists());
 }

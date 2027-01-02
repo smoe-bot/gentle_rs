@@ -4251,6 +4251,24 @@ certainty class, never across libraries or probes. Filters, cell selection
 and file choices remain local to the open matrix. They do not change the
 G19 schema, saved project or export scope.
 
+### RNA splice track G21
+
+The desktop map projects the same checked J1 snapshot **before** limiting
+it to G19 probe matches. Require at least one observation record, the same
+contig and an assessable `bound_gene_models` source for the selected gene.
+For a skipped interval `[lo,end)`, both flanking exon bases `lo` and `end+1`
+(one-based) must lie in the loaded anchor `[first,last]`. Local zero-based
+coordinates are `[lo-first,end+1-first]` or, on a reversed window,
+`[last-(end+1),last-lo]`. Display order is not donor/acceptor assignment.
+
+One glyph per junction ID links to zero or more exact G19 probe rows.
+The map and its SVG draw an arc only between two visible base centres.
+They share counts, labels and widths: 2 px or `min(6, 1.5 + log2(D + P))`
+px for definite plus possible-only records. Counts are not normalized by
+library size and do not establish which transcript was expressed. The
+overlay belongs to the live matrix, not a saved project or new report.
+G17/G19 commands and serialization are unchanged.
+
 ### Sequence collection subjects
 
 Gene sets are one source of a broader protocol subject: an auditable collection
