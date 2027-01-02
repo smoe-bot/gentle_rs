@@ -219,11 +219,37 @@ These topic links do not imply identical feature coverage across interfaces.
     logFC cell to return to that probe and contrast in the gene heatmap.
     **NA** means incomplete measurement; **absent** means no assigned probe,
     not a measured zero. **Back to gene heatmap** preserves the prior selection.
-  - **Sources** shows the reference and checksums. **JSON...**, **TSV...**
-    and **SVG...** save the complete [G17 matrix](../protocol.md#probe-transcript-matrix-g17),
-    even when filtered. Choose a new file. The two mapping files are rechecked
-    for opening, DNA navigation and export. If either changes, repeat **Check
-    assignments**. **Stop waiting** discards a pending result or staged file.
+  - **Was the same junction observed in RNA reads?** In the matrix, click
+    **Compare with RNA evidence...**. Choose the saved J1 `report.json`
+    (keep its `artifacts` directory beside it), then the original **full,
+    uncompressed reference FASTA**, not a sequence excerpt. GENtle checks the
+    report, reference and loaded DNA in the background. It does not align
+    reads or repeat the array analysis.
+  - Read **RNA evidence** beside the probe ID. For an exact match to both
+    exon boundaries on the same reference, chromosome and gene, **D** counts
+    definite records and **P** counts possible-only records. For example,
+    **D 0 P 3** means only possible support, even if a transcript model fits
+    perfectly. Use **Any definite** or **Possible only** to filter on support.
+    These counts belong to the RNA report, not individual array contrasts.
+    Two probes at the same junction show the same counts; do not add them.
+  - **Not observed** means no exact skip in a comparable report, not that
+    splicing is absent. **Not assessable** means there was insufficient
+    information to compare. **Interval** probes do not define junctions.
+    Select an RNA cell for the reason or the evidence. Inspect flank quality,
+    libraries and recurrence when supplied. A definite record need not have
+    qualified flanks. A missing library row is **NA**, not zero. The genomic
+    bases are shown low to high; the two DNA buttons retain local probe
+    order. Annotation agreement is separate from the probe match.
+  - **Sources** shows paths and checksums. **JSON...**, **TSV...** and
+    **SVG...** always include filtered-out probes. With RNA attached they
+    export the [G19 comparison](../protocol.md#probe-junction-evidence-g19)
+    after rechecking the RNA files and FASTA. **Clear RNA** returns to the
+    [G17 matrix](../protocol.md#probe-transcript-matrix-g17) and its exports.
+    RNA evidence is temporary: leaving the matrix drops it. Select the files
+    again to refresh it. Choose a new output file. Both mapping files are
+    rechecked for opening, DNA navigation and export. If either changes,
+    repeat **Check assignments**. **Stop waiting** discards a pending result
+    or staged file; the background read may still finish.
   - If the **original** mapping already contains positions, select a single
     assigned probe in the gene heatmap.
     Expand a multi-probe gene first. Use **Choose original annotation TSV...**

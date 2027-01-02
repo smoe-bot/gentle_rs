@@ -35,6 +35,20 @@ pub struct ProbeJunctionEvidence {
     pub recurrence: Option<ObservedJunctionRecurrence>,
 }
 
+impl ProbeJunctionEvidence {
+    /// Definite and possible-only J1 records across the four disjoint flank
+    /// classes. Never sum groups, probes or array contrasts.
+    pub fn record_counts(&self) -> (usize, usize) {
+        let total = |c: &ObservedQualifiedCounts| {
+            c.qualified_only + c.insufficient_only + c.unassessed_only + c.mixed
+        };
+        (
+            total(&self.support.definite),
+            total(&self.support.possible_only),
+        )
+    }
+}
+
 /// Measurements and models remain in the intact G17 matrix, keyed by feature ID.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProbeJunctionReport {

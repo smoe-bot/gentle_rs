@@ -1,4 +1,4 @@
-//! Virtualized G18 grid. Keep probe IDs and model headings in view on both axes.
+//! Virtualized probe matrix with optional RNA evidence. Pin IDs and headings on both axes.
 
 use super::super::{GentleEngine, HeatmapFormat, color};
 use super::{Action, Column, MatrixData, ProbeGeometry, ProbeModelScope, TranscriptView};
@@ -37,9 +37,10 @@ fn model_detail(model: &ProbeTranscriptModel) -> String {
 }
 
 impl MatrixData {
-    fn detail(&self, row: usize, column: Column) -> String {
+    fn detail(&self, row: usize, column: Column, rna: Option<&super::RnaView>) -> String {
         let probe = &self.report.rows[row];
         match column {
+            Column::Rna => rna.map_or_else(String::new, |v| v.summary(row)),
             Column::Model(i) => {
                 let model = &self.report.transcripts[i];
                 let cell = &probe.cells[i];
@@ -86,6 +87,10 @@ impl MatrixData {
 
     fn header(&self, column: Column) -> (String, String) {
         match column {
+            Column::Rna => (
+                "RNA evidence".into(),
+                "Saved RNA records at both exon boundaries. D: definite, P: possible only. Select a cell to inspect evidence.".into(),
+            ),
             Column::Model(i) => {
                 let t = &self.report.transcripts[i];
                 (
@@ -131,11 +136,17 @@ impl TranscriptView {
     fn grid(&self, ui: &mut Ui) -> Option<(usize, Column)> {
         let data = &self.data;
         let models = data.report.transcripts.len();
-        let columns = models + data.report.source.lanes.len();
+        let rna_columns = usize::from(self.rna.is_some());
+        let columns = rna_columns + models + data.report.source.lanes.len();
         let left = (ui.available_width() * 0.27).clamp(128.0, 202.0);
         let width = 145.0;
         let h = (ui.text_style_height(&egui::TextStyle::Body) * 2.0 + 10.0).max(44.0);
-        let height = (ui.available_height() - 115.0).clamp(h * 3.0, 490.0);
+        let detail_room = if matches!(self.selected, Some((_, Column::Rna))) {
+            255.0
+        } else {
+            115.0
+        };
+        let height = (ui.available_height() - detail_room).clamp(h * 3.0, 490.0);
         let mut clicked = None;
         egui::ScrollArea::both()
             .id_salt((
@@ -143,6 +154,8 @@ impl TranscriptView {
                 &data.report.source.seq_id,
                 &data.report.source.gene_id,
                 self.distinguishing,
+                rna_columns,
+                self.rna_filter,
                 &self.search,
             ))
             .auto_shrink([false, true])
@@ -162,10 +175,12 @@ impl TranscriptView {
                 let labels = Rect::from_min_max(pos2(screen.left(), y), pos2(x, screen.bottom()));
                 let range = visible(viewport.left(), body.width(), width, columns);
                 let col = |c: usize| {
-                    if c < models {
-                        Column::Model(c)
+                    if c < rna_columns {
+                        Column::Rna
+                    } else if c < rna_columns + models {
+                        Column::Model(c - rna_columns)
                     } else {
-                        Column::Lane(c - models)
+                        Column::Lane(c - rna_columns - models)
                     }
                 };
                 let col_x = |c: usize| origin.x + left + width * c as f32;
@@ -204,6 +219,7 @@ impl TranscriptView {
                     for c in range.clone() {
                         let column = col(c);
                         let (fill, light, caption) = match column {
+                            Column::Rna => self.rna.as_ref().expect("active RNA column").badge(r),
                             Column::Model(i) => {
                                 let (fill, text) =
                                     GentleEngine::probe_transcript_badge(&row.cells[i]);
@@ -235,7 +251,7 @@ impl TranscriptView {
                             .add(button)
                             .on_hover_ui(|ui| {
                                 ui.strong(&row.feature_id);
-                                ui.label(data.detail(r, column));
+                                ui.label(data.detail(r, column, self.rna.as_deref()));
                                 if let Some(location) = data.geometry(r) {
                                     ui.small(format!("Local, 1-based: {location:?}"));
                                 }
@@ -274,7 +290,12 @@ impl TranscriptView {
                 }
             }
         });
-        ui.label(self.data.detail(row, column));
+        ui.label(self.data.detail(row, column, self.rna.as_deref()));
+        if column == Column::Rna
+            && let Some(rna) = &self.rna
+        {
+            rna.details(ui, row);
+        }
         action
     }
 
@@ -287,6 +308,16 @@ impl TranscriptView {
                 action = Some(Action::Back);
             }
             ui.heading(format!("{} / Probe transcripts", source.gene_id));
+            if self.rna.is_some() {
+                if ui.button("Clear RNA").on_hover_text("Remove RNA evidence and return to the original matrix exports.").clicked() {
+                    action = Some(Action::ClearRna);
+                }
+                ui.strong("Export with RNA:");
+            } else if ui.button("Compare with RNA evidence...").on_hover_text(
+                "Choose a saved J1 report.json followed by its full uncompressed reference FASTA. No new alignments."
+            ).clicked() {
+                action = Some(Action::CompareRna);
+            }
             for (name, format) in [
                 ("JSON...", HeatmapFormat::Json),
                 ("TSV...", HeatmapFormat::Tsv),
@@ -330,6 +361,9 @@ impl TranscriptView {
                     ui.strong(name);
                     ui.monospace(digest);
                 }
+                if let Some(rna) = &self.rna {
+                    rna.sources(ui);
+                }
             });
         });
         let mut changed = false;
@@ -338,6 +372,10 @@ impl TranscriptView {
                 .desired_width(165.0).hint_text("Find probe ID")).changed();
             changed |= ui.checkbox(&mut self.distinguishing,"Matches only one of several models")
                 .on_hover_text("One complete match, at least one alternative, no unresolved models. This filters rows, not models or exports.").changed();
+            if self.rna.is_some() {
+                ui.label("RNA:");
+                changed |= self.rna_filter.picker(ui);
+            }
         });
         if changed {
             self.filter();
@@ -345,6 +383,10 @@ impl TranscriptView {
         ui.small(format!("{} / {} probes   |   E = probe within exon   |   E > E = adjacent edges   |   - = no match   |   ? = unresolved",
             self.visible.len(), self.data.report.rows.len()));
         ui.small("Model: open the probe on DNA (first edge for junctions). logFC: return to the measurement. NA: incomplete. Absent: no assigned probe.");
+        if self.rna.is_some() {
+            ui.small("RNA snapshot: D = definite, P = possible only, across all flank qualities. Select an RNA cell for details.");
+            ui.small("Counts belong to the RNA report, not array contrasts. Do not sum shared junctions. Not observed does not mean absent.");
+        }
         ui.strong("Position alone does not establish isoform expression or unique binding.");
         if self.visible.is_empty() {
             ui.label("No probes match these filters.");

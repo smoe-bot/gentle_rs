@@ -4244,6 +4244,13 @@ never inferred zeros. TSV and SVG are limited to 64 MB each. The CLI
 prints the selected text; MCP includes it with the JSON report. No new
 statistics, alignments, downloads, annotations or project changes.
 
+The [G20 inspector](gui/gene-set-inspector-and-collection-operations.md)
+passes its live, full-window G17 matrix to this same comparison. The RNA
+column adds the four mutually exclusive flank classes **within** each
+certainty class, never across libraries or probes. Filters, cell selection
+and file choices remain local to the open matrix. They do not change the
+G19 schema, saved project or export scope.
+
 ### Sequence collection subjects
 
 Gene sets are one source of a broader protocol subject: an auditable collection

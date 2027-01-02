@@ -127,6 +127,17 @@ impl GentleEngine {
                 ..request.clone()
             },
         )?;
+        Self::probe_junctions_from_matrix(matrix, junction_report, reference_fasta, request.format)
+    }
+
+    /// Reuse an already checked, uncropped G17 matrix, including live heatmap
+    /// snapshots whose original array report paths may no longer exist.
+    pub(crate) fn probe_junctions_from_matrix(
+        matrix: gentle_protocol::probe_transcripts::ProbeTranscriptMatrixReport,
+        junction_report: &str,
+        reference_fasta: &str,
+        format: HeatmapFormat,
+    ) -> Result<ProbeJunctionReport, EngineError> {
         let verified =
             Self::verified_probe_evidence(junction_report, reference_fasta, &matrix.source)?;
         let (rows, evidence) = compare(&matrix.source, &verified.data.junctions);
@@ -149,7 +160,7 @@ impl GentleEngine {
             tsv: None,
             svg: None,
         };
-        match request.format {
+        match format {
             HeatmapFormat::Json => (),
             HeatmapFormat::Tsv => report.tsv = Some(display::tsv(&report)?),
             HeatmapFormat::Svg => report.svg = Some(display::svg(&report)?),

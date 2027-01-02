@@ -1,5 +1,15 @@
 # GENtle Changelog
 
+## 2027-01-02 - Inspect RNA evidence in the probe/transcript matrix
+
+- [G20](gui/gene-set-inspector-and-collection-operations.md) adds an optional
+  RNA column to the live matrix. Compare a saved J1 report and full FASTA,
+  filter by support, inspect flank quality and libraries, and visit either
+  exon edge. Export the complete [G19 comparison](protocol.md#probe-junction-evidence-g19)
+  as JSON, TSV or SVG, or clear RNA to return to G17. No project edits,
+  alignment or array reanalysis.
+  [Offline and GUI checks](gene_set_retrieval_producers_plan.md#g20-offline-acceptance) pending.
+
 ## 2027-01-02 - Compare array probe edges with saved RNA observations
 
 - [G19](protocol.md#probe-junction-evidence-g19) adds read-only

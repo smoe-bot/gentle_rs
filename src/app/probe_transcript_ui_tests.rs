@@ -7,6 +7,9 @@ use gentle_protocol::gene_set_heatmap::{GeneSetHeatmapRequest, HeatmapMetric};
 use std::fs;
 use std::sync::mpsc;
 
+#[path = "probe_rna_ui_tests.rs"]
+mod rna_tests;
+
 struct Fixture {
     dir: tempfile::TempDir,
     engine: Arc<RwLock<GentleEngine>>,
@@ -19,11 +22,39 @@ impl Fixture {
         let dir = tempfile::tempdir().unwrap();
         let req = GentleEngine::synthetic_probe_audit(dir.path());
         let engine = GentleEngine::synthetic_probe_transcript_project();
+        let request = GeneExpressionMapRequest {
+            reports: Some(req.reports),
+            comparison: None,
+            group: req.group,
+            probe_audit: *req.probe_audit.unwrap(),
+            columns: vec!["Sample 0".into(), "Sample 2".into()],
+            scale_max: None,
+            range_1based: None,
+            format: HeatmapFormat::Json,
+        };
+        Self::open(dir, engine, request, req.options, "a", "c1")
+    }
+
+    fn open(
+        dir: tempfile::TempDir,
+        engine: GentleEngine,
+        req: GeneExpressionMapRequest,
+        options: gentle_protocol::gene_heatmap::GeneHeatmapOptions,
+        seq_id: &str,
+        probe: &str,
+    ) -> Self {
+        let reports = req.reports.as_ref().unwrap();
+        let columns = reports
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| req.columns.contains(&r.label))
+            .map(|(i, _)| i)
+            .collect();
         let mut view = HeatmapView::default();
         view.bind_project(engine.instance_id(), engine.execution_revision());
         view.matrix = Some(Arc::new(
             GentleEngine::inspect_gene_set_heatmap(&GeneSetHeatmapRequest {
-                reports: req.reports.clone(),
+                reports: reports.clone(),
                 view: Default::default(),
                 metric: HeatmapMetric::Fold,
                 scale_max: None,
@@ -31,16 +62,16 @@ impl Fixture {
             })
             .unwrap(),
         ));
-        view.open_genes(req.group.clone(), req.options);
+        view.open_genes(req.group.clone(), options);
         finish_worker(&mut view);
         let source = view.genes.as_mut().unwrap().matrix_source().unwrap();
-        let input = *req.probe_audit.unwrap();
-        let audit = Arc::new(LiveProbeAudit::check(&source, &input).unwrap());
+        let input = &req.probe_audit;
+        let audit = Arc::new(LiveProbeAudit::check(&source, input).unwrap());
         let target = engine
-            .probe_navigation_targets(&audit.checked_location("c1").unwrap(), &input.genome_id)
+            .probe_navigation_targets(&audit.checked_location(probe).unwrap(), &input.genome_id)
             .unwrap()
             .into_iter()
-            .find(|t| t.seq_id == "a")
+            .find(|t| t.seq_id == seq_id)
             .unwrap();
         let engine = Arc::new(RwLock::new(engine));
         view.open_transcripts(
@@ -48,7 +79,7 @@ impl Fixture {
             Source::Heatmap {
                 target,
                 audit,
-                columns: BTreeSet::from([0, 2]),
+                columns,
             },
         );
         finish_worker(&mut view);
@@ -57,16 +88,7 @@ impl Fixture {
             dir,
             engine,
             view,
-            req: GeneExpressionMapRequest {
-                reports: Some(req.reports),
-                comparison: None,
-                group: req.group,
-                probe_audit: input,
-                columns: vec!["Sample 0".into(), "Sample 2".into()],
-                scale_max: None,
-                range_1based: None,
-                format: HeatmapFormat::Json,
-            },
+            req,
         }
     }
 
@@ -75,7 +97,10 @@ impl Fixture {
     }
 
     fn draw(&mut self, width: f32, height: f32) -> Vec<String> {
-        let ctx = egui::Context::default();
+        self.draw_in(&egui::Context::default(), width, height)
+    }
+
+    fn draw_in(&mut self, ctx: &egui::Context, width: f32, height: f32) -> Vec<String> {
         ctx.begin_pass(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -84,12 +109,12 @@ impl Fixture {
             ..Default::default()
         });
         crate::egui_compat::show_central_panel_for_test_context(
-            &ctx,
+            ctx,
             egui::CentralPanel::default(),
             |ui| self.view.render(ui, &self.engine),
         );
         let mut texts = vec![];
-        let output = crate::egui_compat::end_test_pass(&ctx);
+        let output = crate::egui_compat::end_test_pass(ctx);
         for shape in &output.shapes {
             crate::app::tests::collect_rendered_text_from_shape(&shape.shape, &mut texts);
         }

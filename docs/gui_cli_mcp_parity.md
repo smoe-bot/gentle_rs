@@ -19,7 +19,7 @@ Planning estimate v2 adds hands-on, unattended and elapsed ranges, explicit lega
 
 | Adapter | prominent | shell-only | gap |
 |---|---:|---:|---:|
-| GUI | 77 | 902 | 0 |
+| GUI | 78 | 901 | 0 |
 | gentle_cli | 545 | 446 | 0 |
 | MCP | 256 | 612 | 41 |
 | JS | 41 | 754 | 59 |

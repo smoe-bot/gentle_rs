@@ -1426,6 +1426,32 @@ capability projections and interface parity. No new aligner or download.
    contig IDs. Missing gene context must not produce an exact match.
    Do not interpret matching geometry as expression of an isoform.
 
+## G20 Offline Acceptance
+
+**Pending (Main thread).** Record the SHA, platform and desktop build.
+Require eleven named passes from `cargo test --locked --offline --lib g20_`
+with desktop features. Recheck [G18](#g18-offline-acceptance), [G19](#g19-offline-acceptance),
+glossary, parity and capability projections. No downloads or new alignment.
+
+1. In the [inspector](gui/gene-set-inspector-and-collection-operations.md)
+   open the matrix from both a heatmap and a zoomed expression map. At
+   680x460 and 1280x800 compare the saved J1 report with its full FASTA.
+   Use the G19 synthetic locus on both strands. Check shared counts for
+   `exact` and `repeat`, **Not observed** for `shifted`, **Not assessable**
+   for `outside` and **Interval** for `interval`. Combine RNA, probe ID and
+   model filters. Verify both local edge jumps and the exact logFC return.
+2. Check both certainty classes against J1 including mixed flanks. If a
+   manifest is available, check the exact library IDs and denominators,
+   missing support versus zero, recurrence and annotation relations.
+   Record missing cases explicitly. No library is an array contrast.
+3. With rows hidden, compare full JSON, TSV and SVG to G19 with identical
+   inputs, columns and scale. **Clear RNA** must restore G17 exports.
+   Try changed J1 artifacts, FASTA, mapping files and DNA features, a
+   project switch, an existing destination and **Stop waiting** during
+   comparison and export. No stale evidence, overwrite or late publication.
+   Record input and project hashes, native Windows and authentic-data
+   coverage separately.
+
 ## Accepted Design
 
 ### Producers Stay Above Resolution

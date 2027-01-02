@@ -1,4 +1,4 @@
-//! G18: inspect a live, verified G17 matrix without reopening paths embedded in reports.
+//! G18/G20: inspect a live G17 matrix, optionally alongside a verified local J1 bundle.
 
 use super::{Arc, GentleEngine, HeatmapFormat, HeatmapView, Outcome, Output, RwLock, Ui, egui};
 use crate::engine::gene_probe_navigation::{
@@ -13,6 +13,10 @@ use std::path::PathBuf;
 
 #[path = "probe_transcript_grid.rs"]
 mod grid;
+#[path = "probe_rna_ui.rs"]
+mod rna;
+pub(super) use rna::RnaView;
+use rna::{RnaFiles, RnaFilter};
 #[cfg(test)]
 #[path = "probe_transcript_ui_tests.rs"]
 mod tests;
@@ -164,6 +168,10 @@ impl MatrixData {
         path: PathBuf,
     ) -> Outcome {
         let text = GentleEngine::probe_transcript_export(&self.report, format)?;
+        self.stage_text(engine, path, text)
+    }
+
+    fn stage_text(&self, engine: &RwLock<GentleEngine>, path: PathBuf, text: String) -> Outcome {
         let mut file =
             tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing destination directory")?)
                 .map_err(|e| e.to_string())?;
@@ -179,11 +187,14 @@ impl MatrixData {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Column {
+    Rna,
     Model(usize),
     Lane(usize),
 }
 
 enum Action {
+    CompareRna,
+    ClearRna,
     Back,
     Export(HeatmapFormat),
     Location(usize, bool),
@@ -192,6 +203,8 @@ enum Action {
 
 pub(super) struct TranscriptView {
     data: Arc<MatrixData>,
+    rna: Option<Arc<RnaView>>,
+    rna_filter: RnaFilter,
     search: String,
     distinguishing: bool,
     visible: Vec<usize>,
@@ -203,6 +216,8 @@ impl TranscriptView {
         Self {
             visible: (0..data.report.rows.len()).collect(),
             data: Arc::new(data),
+            rna: None,
+            rna_filter: RnaFilter::All,
             search: String::new(),
             distinguishing: false,
             selected: None,
@@ -219,6 +234,11 @@ impl TranscriptView {
             .enumerate()
             .filter(|(_, r)| !self.distinguishing || r.scope == ProbeModelScope::OneOfMany)
             .filter(|(_, r)| query.is_empty() || r.feature_id.to_lowercase().contains(&query))
+            .filter(|(i, _)| {
+                self.rna
+                    .as_ref()
+                    .is_none_or(|rna| rna.matches(*i, self.rna_filter))
+            })
             .map(|(i, _)| i)
             .collect();
         if self
@@ -229,9 +249,19 @@ impl TranscriptView {
         }
     }
 
+    fn clear_rna(&mut self) {
+        self.rna = None;
+        self.rna_filter = RnaFilter::All;
+        if matches!(self.selected, Some((_, Column::Rna))) {
+            self.selected = None;
+        }
+        self.filter();
+    }
+
     fn select(&mut self, row: usize, column: Column) -> Option<Action> {
         self.selected = Some((row, column));
         match column {
+            Column::Rna => None,
             Column::Model(_) => self
                 .data
                 .geometry(row)
@@ -280,6 +310,38 @@ impl HeatmapView {
         }
     }
 
+    fn start_rna(&mut self, engine: &Arc<RwLock<GentleEngine>>, files: RnaFiles) {
+        if self.pending.is_some() {
+            return;
+        }
+        let Some(view) = &mut self.transcripts else {
+            return;
+        };
+        view.clear_rna();
+        let data = view.data.clone();
+        let engine = engine.clone();
+        self.start(
+            "Checking RNA report and full reference FASTA...",
+            move || {
+                files
+                    .load(&engine, &data)
+                    .map(|rna| Output::Rna(Arc::new(rna)))
+            },
+        );
+        self.transcript_work = self.pending.is_some();
+    }
+
+    pub(super) fn attach_rna(&mut self, rna: Arc<RnaView>) {
+        if let Some(view) = &mut self.transcripts
+            && rna.belongs_to(&view.data)
+        {
+            view.rna = Some(rna);
+            view.filter();
+        } else {
+            self.status = "The probe matrix changed. Discarded the RNA comparison.".into();
+        }
+    }
+
     fn follow_measurement(&mut self, row: usize, lane: usize) {
         let Some(view) = &self.transcripts else {
             return;
@@ -309,6 +371,15 @@ impl HeatmapView {
         let data = view.data.clone();
         let engine = engine.clone();
         match action {
+            Action::CompareRna => match RnaFiles::pick() {
+                Ok(Some(files)) => self.start_rna(&engine, files),
+                Ok(None) => (),
+                Err(message) => self.status = message,
+            },
+            Action::ClearRna => {
+                view.clear_rna();
+                self.status.clear();
+            }
             Action::Back => {
                 self.transcripts = None;
                 self.status.clear();
@@ -325,14 +396,27 @@ impl HeatmapView {
                     HeatmapFormat::Svg => "svg",
                     HeatmapFormat::Tsv => "tsv",
                 };
+                let rna = view.rna.clone();
+                let name = if rna.is_some() {
+                    "probe-junctions"
+                } else {
+                    "probe-transcripts"
+                };
                 if let Some(path) = rfd::FileDialog::new()
-                    .set_file_name(format!("probe-transcripts.{ext}"))
+                    .set_file_name(format!("{name}.{ext}"))
                     .add_filter(ext, &[ext])
                     .save_file()
                 {
-                    self.start("Preparing full matrix export...", move || {
-                        data.stage(&engine, format, path)
-                    });
+                    if let Some(rna) = rna {
+                        self.start(
+                            "Rechecking RNA sources and preparing export...",
+                            move || rna.stage(&engine, &data, format, path),
+                        );
+                    } else {
+                        self.start("Preparing full matrix export...", move || {
+                            data.stage(&engine, format, path)
+                        });
+                    }
                 }
             }
         }

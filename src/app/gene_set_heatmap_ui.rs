@@ -21,6 +21,7 @@ enum Output {
     Staged(tempfile::NamedTempFile, PathBuf),
     Genes(Box<genes::GeneView>),
     Transcripts(Box<transcripts::TranscriptView>),
+    Rna(Arc<transcripts::RnaView>),
     ProbeFocus(crate::engine::gene_probe_navigation::ProbeFocus),
     Shared(Box<shared::SharedView>),
     Clipboard(String),
@@ -207,6 +208,7 @@ impl HeatmapView {
             }
             Ok(Output::Genes(view)) => self.genes = Some(view),
             Ok(Output::Transcripts(view)) => self.transcripts = Some(view),
+            Ok(Output::Rna(rna)) => self.attach_rna(rna),
             Ok(Output::ProbeFocus(target)) => self.focus = Some(target),
             Ok(Output::Shared(view)) => self.shared = Some(view),
             Ok(Output::Clipboard(data)) => {
