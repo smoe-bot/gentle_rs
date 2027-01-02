@@ -8,6 +8,12 @@
   bases on verified project DNA and back, or export the whole G22 comparison
   as JSON, TSV or SVG. [Offline and GUI checks](gene_set_retrieval_producers_plan.md#g23-offline-acceptance) pending.
 
+## 2027-01-02 - Draw M13 from the bundled reference
+
+- [Tutorial 03.12](tutorial/03-12_desired_construct_cartoon.md#reference-stress-fixture-m13)
+  now generates and exports the M13 cartoon inside the read-only example
+  panel, independently of the active draft.
+
 ## 2027-01-02 - Compare recorded RNA junctions across libraries and samples
 
 - [G22](protocol.md#rna-junction-comparison-g22) adds read-only

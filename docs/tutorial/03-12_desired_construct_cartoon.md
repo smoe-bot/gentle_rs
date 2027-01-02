@@ -11,6 +11,9 @@ order and explicit requirements into a versioned constraint contract. It does
 not invent missing DNA, assert that material exists or silently authorize an
 experiment.
 
+**Start with a working example:** [Draw and export M13](#reference-stress-fixture-m13).
+No project DNA or network connection is needed.
+
 ## The interface contract
 
 | Layer | Question | Stored or computed object |
@@ -73,8 +76,22 @@ transcription unit or biological function.
 
 ### Reference stress fixture: M13
 
-The repository includes a checksum-bound `NC_003287.2` M13 reference fixture as
-a stress test for proportional circular geometry. M13 cannot honestly be
+1. In an empty project, open **Desired Construct Cartoon** from the command
+   palette. Expand **M13 reference cartoon** above the editable target.
+2. GENtle reads its bundled NC_003287.2 GenBank record and checks the
+   reference and sequence digests. It combines the annotated gene locations
+   with the curated module map and draws the ring locally. The illustration
+   below is the comparison image, not the input to the renderer.
+3. Choose **Export M13 SVG…**, pick a new filename such as `M13.svg` and
+   open the saved file in a browser. Existing files are not overwritten.
+   Compare the four outer bands and the ten inner arrows with this image.
+4. Collapse the example. Your editable draft is independent of the reference:
+   viewing and exporting do not insert DNA, save a target or apply a plan.
+
+![M13 NC_003287.2: four proportional bands around ten annotated genes](../../test_files/fixtures/m13/NC_003287.2.module_model.schematic_default_v1.svg)
+
+**Read the two layers separately.** The reference supplies the genes; the
+four groups are a human interpretation. M13 cannot be
 flattened into a simple series of non-overlapping genes: several annotated CDS
 features overlap. The outer track therefore partitions all 6,407 bases exactly once into four
 disjoint modules:
