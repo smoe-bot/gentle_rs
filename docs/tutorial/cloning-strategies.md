@@ -27,9 +27,9 @@ The optional length displays 0 for unset, not an empty insert.
 ![Native target preview detail with hatching](figures/native-library-preview.png)
 
 Hatching marks unknown sequence. The label is not a library binding.
-**Proposed, not implemented:** distinguish an unfinished choice from a
-deliberate draw from a named library. Keep clone observations separate from
-member identification and attach later evidence without rewriting intent.
+For deliberate variation use [Leave library member open](03-12_desired_construct_cartoon.md#leave-a-choice-open-deliberately)
+in **Semantic requirement** instead. This records intent in words, not
+a draw or a membership check. A preview is not an identification.
 
 ## Golden Gate — Select the single-insert routine
 

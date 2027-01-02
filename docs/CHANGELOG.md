@@ -1,5 +1,11 @@
 # GENtle Changelog
 
+## 2027-01-02 - Consolidate outstanding worktree contributions
+
+- Carry forward the JavaScript safe-integer transport changes, local
+  workbook export, isoform overview and historical tutorial evidence.
+  See [review scope](worktree-review-0102.md) for validation boundaries.
+
 ## 2027-01-02 - Compare recorded RNA junctions across libraries and samples
 
 - [G22](protocol.md#rna-junction-comparison-g22) adds read-only
