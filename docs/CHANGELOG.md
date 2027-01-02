@@ -10,6 +10,12 @@
   alignment or array reanalysis.
   [Offline and GUI checks](gene_set_retrieval_producers_plan.md#g20-offline-acceptance) pending.
 
+## 2027-01-02 - Distinguish Inspector edits from reviewed reports
+
+- [Inspector](gui/dna-nanostructure-inspector.md#editing-an-inspected-request):
+  label the previous snapshot and require fresh review after input edits.
+  Align comparison counts independently of wrapped source paths.
+
 ## 2027-01-02 - Compare array probe edges with saved RNA observations
 
 - [G19](protocol.md#probe-junction-evidence-g19) adds read-only

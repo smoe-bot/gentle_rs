@@ -108,6 +108,15 @@ rather than mere presentation.
 [GUI Manual](../gui.md) | [Previous: Sequencing Confirmation](sequencing-confirmation.md) | [Next: Promoter Cofactors](promoter-cofactors.md)
 <!-- manual-page-nav:end -->
 
+### Editing an inspected request
+
+Changing the path, format or active scaffold settings leaves the previous
+snapshot visible. Check **Previous report** for its actual source. The
+Inspector clears the unsaved approval checkbox and hides storage controls.
+Returning to the original path does not restore approval: click **Inspect**
+and review again. Stored associations and pinned references are unchanged.
+This checks form inputs, not file contents changing behind the same path.
+
 ### Compare report snapshots
 
 Inspect a design and choose **Pin reference**. Inspect a second file in the
