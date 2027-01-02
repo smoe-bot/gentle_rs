@@ -1,5 +1,11 @@
 # GENtle Changelog
 
+## 2027-01-02 - Show inactive requirements in the construct editor
+
+- Keep draft requirement text when changing to a placeholder or exact
+  sequence, as for project selection. Label it as neither saved nor enforced.
+  [Round trip](tutorial/selection-design-review.md).
+
 ## 2027-01-02 - Contextual Help for tools and dialogs
 
 - Added manual buttons to the main workspace, sequence tools and confirmation
