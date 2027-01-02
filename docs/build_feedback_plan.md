@@ -1,11 +1,16 @@
 # Faster GENtle development builds
 
-**Draft for Steffen, 2027-01-02.** No new measurements or Claude verdict yet.
+**Revised pilot for Steffen.** No new measurements yet.
 This is the development-build part of [B0](dna_feature_rendering_latency_plan.md#b0---build-feedback-independent-of-runtime-hypotheses),
-not a change to the release gate. Send the [read-only review](build_feedback_claude_review_prompt.md)
-first, resolve measurement objections, then forward the [external measurement
-brief](build_feedback_glen_prompt.md). Send the actual documents: they are not
-part of the source revision to be measured.
+not a change to the release gate. Forward the current [measurement brief](build_feedback_glen_prompt.md)
+to Glen, starting with G only. It is not part of the revision to be measured.
+
+The [original review request](build_feedback_claude_review_prompt.md) records
+the proposal at `1a5c39ad`: four cold builds and 36 Cargo invocations at one
+job. Claude's read-only verdict was **revise first**: use a realistic job
+count, separate binary and library edits, exercise build stamping and guard
+against stale outputs. The revised pilot below uses one cold build for G/C/T
+and treats the binary edit as a comparison, not a pure linker measurement.
 
 ## Decision to make
 
@@ -17,10 +22,10 @@ clean builds, no-op invocations, CLI isolation and peak memory as controls.
 Do not average them into one score. Halving the primary wait is a stretch goal,
 not a forecast, release criterion or CI timeout.
 
-**Reference:** local `main` at `12f5fa1be3c9e4112991e3dfb3f034c0c9117d19`.
-The planning worktree started at `2da291be`; the measurement anchors were
-checked against the newer reference. Pin that exact revision or agree on a
-replacement and repeat the baseline. Do not silently substitute a moving branch.
+**Fixed reference:** `12f5fa1be3c9e4112991e3dfb3f034c0c9117d19`.
+Claude read a later checkout (`b6271a57`); the literal edits were checked
+against the fixed reference. Agree on any replacement and repeat the baseline.
+Do not silently substitute a moving branch.
 
 ## Evidence and limits
 
@@ -35,10 +40,11 @@ replacement and repeat the baseline. Do not silently substitute a moving branch.
   embeds 147 Markdown sources at the reference. An existing local CLI
   dependency file also listed GUI files and those chapters. This demonstrates
   coupling, not time spent. Check what actually rebuilds.
-- [build.rs](../build.rs) tracks selected resources and Git refs and emits
-  version and revision metadata. A commit, branch switch or change to a watched
-  index is not equivalent to editing one chapter. Do not remove provenance to
-  improve a benchmark.
+- [build.rs](../build.rs) watches Git refs, revision overrides and both manual
+  indexes even without desktop features. Each run emits a time-based display
+  version as well as source metadata consumed by [the library](../src/about.rs).
+  An index edit, a chapter edit and a revision change are different inputs.
+  Do not remove provenance to improve a benchmark.
 - The [historical Linux comparison](dna_feature_rendering_latency_plan.md#b0---build-feedback-independent-of-runtime-hypotheses)
   reduced cold wall time from 18:58 to 16:51, but changed both package settings
   and crate boundaries. Neither that result nor local binary sizes identify
@@ -48,27 +54,44 @@ replacement and repeat the baseline. Do not silently substitute a moving branch.
 
 | Stage | Deliverable | Decision before proceeding |
 | --- | --- | --- |
-| B0.1 | Glen's same-host baseline, with the six cases below and raw artifacts | Confirm reproducible invalidation, resource limits and dominant cost. If the no-op rebuilds, investigate that first. |
+| B0.1 | Glen's same-host GUI pilot and raw artifacts | Stop and report after G. If the no-op rebuilds, investigate before any edits. Decide if CLI or test measurements are needed. |
 | B0.2 | A short developer recipe for the fastest *equivalent* focused loop | Prefer target selection over code changes. If this meets the need, stop. |
 | B0.3 | One reversible experiment in a separate branch, selected from the evidence below | Compare with an unchanged control. Keep, reject or repeat; do not stack unmeasured changes. |
 | B0.4 | Only if a persistent root-library cost remains: one small extraction proposal | Require owner approval of its dependency graph, compatibility tests and rollback before coding. |
 
-The [measurement brief](build_feedback_glen_prompt.md) defines a diagnostic
-pilot, not a speed comparison. Start with the GUI series alone if constrained.
-Repeat only the cases that matter for the selected experiment. Report these
-six results individually:
+### Diagnostic pilot
 
-1. Cold private output tree to linked GUI, with dependencies already available.
-2. Same command without changes. Report fresh and rebuilt units.
-3. One button label to linked GUI, plus whether that edit rebuilds the CLI.
-4. One engine diagnostic to linked GUI and CLI, as a positive control.
-5. One embedded manual sentence to linked GUI and CLI.
-6. One test-only edit to linked library test executable; then time exactly one
-   passing test without recompiling. Report both phases and total.
+Follow the [measurement brief](build_feedback_glen_prompt.md). Use one fixed,
+memory-safe interactive job count P. Keep each restore separate from its edit.
 
-Compare the CLI with defaults and without them. Never compare a warm GUI build
-with a cold CLI build. A headless CLI can avoid GUI work; that alone cannot
-speed up the daily GUI rebuild.
+| Series | Cargo calls | Evidence sought |
+| --- | ---: | --- |
+| G: desktop | 15 | Cold build, two no-ops, then binary-only diagnostic (L), button (U), engine diagnostic (E), embedded chapter (M), revision override (R) and U again at one job, each with a restore. |
+| C: default CLI | 1 | Does the CLI reuse G's root library? Inspect the actual artifact, not CLI elapsed time as a proxy for rebuilding the GUI. |
+| T: library tests | 6 | Baseline, no-op, test-only change and E, each change with a restore. Time one direct passing test separately, only on the test-only change. |
+| H: optional headless CLI | 4 | Separate cold output, no-op, E and restore. Check dependency inputs for the GUI module and chapter, not just the indexes. |
+
+G alone is the first deliverable. G, C and T run serially in the same private
+tree (22 calls plus one test); H adds a second cold tree only if approved.
+T inherits development settings but compiles a test harness. A shared
+directory does not guarantee shared compiler units. Never compare cold and
+warm totals as a feature speedup.
+
+L includes binary compilation and linking. Report U, L and the signed
+difference U - L at P. Different inputs can change downstream work, so the
+difference is neither isolated library time nor a bound on extraction gains.
+Only U is repeated at one job: compare U directly, not two U - L values.
+R toggles an environment trigger at the same SHA. It tests the cost of a
+restamp, not an actual commit, a changed SHA or the frequency of that cost.
+
+### Low-cost development loop
+
+For prose-only changes, [the manual reader](../src/app/help_docs.rs) can
+reload an existing build's external book when its catalog matches and all
+chapters are present. Verify the app resolves the edited tree, not a packaged
+copy or embedded fallback. This previews text without compiling; it does not
+validate the embedded book or prevent a later rebuild. Keep one warm checkout
+for development; a documentation checkout need not have its own build tree.
 
 ## Choose by observed cost
 
@@ -76,10 +99,13 @@ speed up the daily GUI rebuild.
 | --- | --- | --- |
 | Unchanged inputs still trigger work | Find the dirty unit and its input, including build stamp, generated files, environment and feature churn. | No stale revision, resource, manual or project metadata. |
 | Unneeded targets or GUI dependencies | Use a single named binary, headless CLI/MCP where appropriate, `--lib` for library tests, `--test NAME` for integration tests, or `-p` for an extracted package. Use check-only for type feedback, not link validation. | Confirm expected tests actually run. Never replace GUI parity or the full workspace gates with a filtered run. |
-| Link/debug output dominates | Try an opt-in dev or test debug-info override in isolation; keep incremental compilation, checks and unwind behavior. | Compare disk and diagnostic quality; keep the normal debuggable path. Changing profiles can duplicate caches. |
+| R costs about as much as U and restamps are frequent in practice | Investigate metadata invalidation first. Trace which consumers need compile-time identity before proposing a change. | Preserve source revision, display version, exports and package provenance. Changing the timestamp alone may not prevent rebuilds. |
+| L takes roughly half of U or more | Inspect binary and linker activity before extraction. Consider a separate trial of `CARGO_PROFILE_DEV_DEBUG=line-tables-only` instead of `debug = 1`. | This is a triage heuristic, not a measured link fraction. Keep the debuggable default and account for duplicate caches. |
+| U at P differs materially from U at one job | Repeat alternating the job counts at fixed inputs before recommending a local job setting. | Check memory pressure, order effects and actual rebuilt units. Do not extrapolate to CI. |
+| E is much slower in T than G | Inspect test-only dependencies and compilation before moving tests. | Preserve private API coverage; distinguish compilation from executing a test. |
 | Cold dependencies dominate | Inspect resolved features first. Trial removal of redundant Glow only if WGPU covers all intended paths; separately audit image codecs, including indirect requests. | Native renderer, accessibility, clipboard, fonts, platform backends and window repro; preserve TIFF, JPEG, PNG, manual images and supported exports. |
 | Repeated fresh worktrees dominate | Compare reuse of a dedicated warm checkout against a bounded external compiler cache, accounting for misses, incremental incompatibilities and total disk use. | Never share mutable Cargo outputs across concurrent worktrees or cache private sources remotely without approval. |
-| Root crate dominates warm edits | Map dependencies of one presentation-only unit such as manual pagination or one independent engine helper. Pilot an existing workspace crate with stable re-exports. | Moving code into a dependency can still rebuild its parents. Demonstrate a smaller measured critical path, not just fewer lines. |
+| U consistently exceeds L at P and the root library dominates the critical path | Map one independent helper to an existing lower crate with stable re-exports. Do not move `GENtleApp` or the DNA viewer ahead of engine and shell boundaries. | Moving code into a dependency can still rebuild its parents. Drop the proposal if the same expensive work remains. |
 
 Changes to CLI defaults, feature policy, CI caching, packaging or a broad
 GUI/engine split are **not** pre-approved. Preserve [DEC-006/007](decisions.md#dec-006-workspace-extraction-order),
@@ -99,6 +125,13 @@ the same input transitions. Report raw pairs; repeat if the apparent gain is
 within baseline variation or reverses with order. Do not infer a platform win
 from another OS. Reject correctness regressions and unapproved disk or memory
 growth. Revert the isolated experiment if it does not earn its cost.
+
+Linux can reveal candidate dependencies and invalidation triggers. Confirm
+them on the target platform before extrapolating. Link times, compiler
+parallelism, memory and artifact sizes are host-specific. Only after explicit
+permission for local builds, a macOS sanity check could use an existing warm
+tree, one no-op and three alternating U/L pairs with restores. This would
+not replace a paired before/after comparison.
 
 Require focused functional checks for the affected surface and unchanged
 normal CI/release gates, including the default-feature parity suites
